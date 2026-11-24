@@ -1,44 +1,60 @@
 # Report template
 
-Write in the user's language. Keep identifiers, titles, and quotes in their original form.
+Write in the user's language. Keep identifiers, titles, and quotes in their original form. This is the shape of `draft.md`; `report.py render` turns its `[E12]` citations into numbered references and appends the reference list, so the draft has no references section of its own.
+
+The report explains and decides; it is not a list of links. Every main route gets the depth a reader needs to use it: what it is, why it works, how it works, the evidence, its limits, and how it relates to the alternatives. Length follows the questions in `brief.md`: when evidence is thin, say so instead of padding. Drop sections that have nothing to say (a quick report often has no "Disputes"), but keep "Open questions and gaps" and "Method and cost".
 
 ```markdown
-# <Topic>: materials (<date>)
+# <Topic>: <report | 调研报告> (<date>)
 
-**Scope.** <one sentence: problem, constraints, date window, exclusions>
-**Search.** <n> searches, <n> reads, <n> enrichment calls (from `research.py ledger`), <n> candidates, <n> accepted. Providers: <list>. Cost: $<ledger total_usd>.
+> **Scope.** <one sentence: problem, constraints, date window, exclusions> · **Tier** quick|deep · **Search** <n> searches, <n> reads, <n> sources, <n> evidence quotes · **Cost** $<ledger total_usd>
 
-## Recommendation
-<What the user should do or adopt, combining the accepted items: e.g. "embedding X + reranker Y on library Z, fused by …". Name the deciding evidence and the main open risk. Mark it [INFERENCE] where it goes beyond what the sources measured.>
+## Conclusions
+<The 3–6 things the user should take away, each one or two sentences, most important first, each with its evidence [E..].
+Then the recommendation for the user's situation and the main open risk. Mark anything beyond what the sources measured as [推断] / [inference].>
 
-## Best picks (read these first)
-1. **<title>** (<kind>, <date>): <why it matters for this topic, one sentence>. [F|P|H, confidence]
+## Background and map
+<The problem, the terms the field uses for it, and how the routes below relate (a small table or a mermaid diagram when it helps).
+Only what a reader needs to follow the rest.>
 
-## Accepted materials
+## <Route, approach, or question 1>
+<What it is · why it works · how it works (mechanism, data, architecture) · evidence (numbers with dataset, version, settings, baseline, date) ·
+limits and failure modes · relation to the other routes. Cite each claim. Prose first; a table only where it compares.>
 
-| # | Work | Kind | Date | Axes (score, confidence) | Why it qualifies | Key evidence | Links |
-|---|---|---|---|---|---|---|---|
-| 1 | <title> | paper+code | 2026-09-14 | F 85 confirmed · H 70 supported | <one line> | "<short quote>" (p.6 / README / Table 2) | paper · code · model |
+## <Route, approach, or question 2 …>
 
-## Per-item notes
-### 1. <title>
-- **What it is**: <2–3 sentences, from the source>
-- **Frontier / Practical / Performance**: <the evidence that cleared each passing gate, with quote or number and its conditions>
-- **Limits**: <hardware needs, license, untested claims, missing baselines>
-- **Not verified**: <what you did not run or could not confirm>
+## Comparison
+| Route | Best at | Evidence (conditions) | Cost / requirements | Maturity | Main risk |
+|---|---|---|---|---|---|
+<Each cell cites its evidence. Numbers from different benchmarks, judges, or versions are not put in one ranking column.>
 
-## To verify (promising, gate not yet cleared)
-- <title>: <the missing evidence and where to look>
+## Disputes and counter-evidence
+<Where sources disagree and why (different conditions vs real contradiction), negative results, outdated claims, single-source claims.>
 
-## Rejected but notable
-- <title>: <reason: off-topic R=2 / marketing-only benchmark / empty repo / duplicate of #3>
+## Recommendations
+<By scenario: "if you need X under Y, use Z because …; check W first". Each one names its deciding evidence and how to verify it in the user's environment.>
 
-## Gaps
-- <sub-question with no qualifying material, and what search was tried>
+## Materials to read first
+| # | Work | Kind | Date | Axes (score, confidence) | Why it qualifies |
+|---|---|---|---|---|---|
+| 1 | <title> | paper+code | 2026-09-14 | F 85 confirmed · H 70 supported | <one line> [E..] |
+<The accepted works under references/rubric.md, best first; 8–15 for a deep report, fewer for quick. Dates say first release or last update.>
+
+## Open questions and gaps
+- <question with no answer, or no qualifying evidence, and what was tried>
+- To verify: <promising work whose gate is not cleared yet, and the missing evidence>
+- Rejected but notable: <work and the reason: off-topic, marketing-only benchmark, empty repo, duplicate of #3>
+
+## Method and cost
+<Questions from brief.md, sources searched (providers), counts and spend from `research.py ledger`, what was read in full vs from excerpts,
+the review done (how many claims checked, how many sampled, outcomes from audit.md), and anything not run. The run directory path.>
 ```
 
 Rules:
-- Every number names its conditions (dataset, hardware, baseline) and its source.
+- Every number names its conditions (dataset, version, hardware, judge, baseline, date) and is cited.
+- One citation per claim, placed right after it; a table row or list item cites its own evidence.
+- Facts, the authors' interpretations, and your inferences stay distinguishable.
 - Mark "not run" for anything you did not execute; do not imply you deployed it.
-- Put the date for every item, and say whether it is first release or last update.
+- Every work has a date, and the text says whether it is first release or last update.
 - Spend comes from `research.py ledger --since <today>`, not from estimates.
+- The headings "Method", "Cost", and "Appendix" (方法 / 花费 / 附录) are exempt from the uncited-number check, so keep the run's own counts there and nowhere else.

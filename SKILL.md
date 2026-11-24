@@ -1,81 +1,97 @@
 ---
 name: topic-research
-description: "Given a topic, collect materials that match it AND are frontier, practical (deployable, used), or high-performance (benchmarked), with source evidence and a cost cap. Use for 调研 / 收集资料 / 找论文和实现 / survey a topic / find the best approaches, tools, or papers on X. Ships a stdlib-only retrieval CLI over Parallel, Exa, DeepSeek, OpenAlex, alphaXiv, Semantic Scholar, arXiv, Hugging Face, GitHub, grep.app, and Hacker News."
+description: "Research a topic across the web, papers, and code, keep the evidence on disk, and write a cited Markdown report file (quick or deep). Accepted materials must match the topic AND be frontier, practical (deployable, used), or high-performance (benchmarked). Use for 调研 / 深度调研 / 写综述 / 收集资料 / 找论文和实现 / survey a topic / find the best approaches, tools, or papers on X. Ships stdlib-only CLIs: retrieval over Parallel, Exa, DeepSeek, OpenAlex, alphaXiv, Semantic Scholar, arXiv, Hugging Face, GitHub, grep.app, and Hacker News, plus a run directory with an evidence log, citation check, and report rendering."
 ---
 
 # Topic research
 
-Find a small set of materials that match the topic and carry evidence. Don't aim for a long list. Every accepted item must pass the relevance gate AND at least one axis (frontier / practical / high-performance) under `references/rubric.md`. Write the result with `references/report-template.md`.
+Turn a research request into a Markdown report file. The report is the deliverable; the chat reply is only its path, the 3–6 conclusions that matter most, and the main limits and gaps. Never paste the report body into the chat: that is where most of what was collected gets lost.
 
-The retrieval CLI is `scripts/research.py` in this skill's directory. It runs on plain `python3` (3.9+, no installs) under omp, Claude Code, Antigravity, or a shell, and prints one JSON object per call. Don't use your runtime's built-in web search as evidence: omp's `web_search` cuts snippets at 240 characters, and others return model summaries. Use `research.py web` excerpts, or `fetch` the page.
+Information is lost at three hand-offs, and the workflow is built around them: evidence that no longer fits the context, sub-agents summarizing to the main agent, and one-shot writing from compressed notes. So evidence goes to disk with quotes and locators as soon as it is read, the outline is a map from questions to evidence, writers read files rather than the conversation, and citations are checked against the stored quotes.
+
+Two scripts in `scripts/`, plain `python3` 3.9+, no installs, one JSON object per call. They run under omp, Claude Code, Antigravity, or a shell.
 
 ```bash
-R="python3 <this skill's directory>/scripts/research.py"   # e.g. ~/.claude/skills/topic-research/...
-$R doctor                      # which providers have keys / work right now, and where the keys file is
+R="python3 <this skill's directory>/scripts/research.py"   # retrieval: web, fetch, papers, pdf, repos, repo, usage, hn, ledger
+P="python3 <this skill's directory>/scripts/report.py"     # run directory: init, source, evidence, check, render
+$R doctor                                                  # which providers have keys / work right now
 ```
 
-## Defaults
+Don't use your runtime's built-in web search as evidence: omp's `web_search` cuts snippets at 240 characters, and others return model summaries. Use `research.py web` excerpts, or `fetch` the page.
 
-| Budget per topic | Default | Raise only when |
+## Run directory
+
+`$P init "<topic>" --request "<the user's words>" --tier quick|deep` creates `<base>/<YYYY-MM-DD>-<slug>/`. The base is `--base`, else `$TOPIC_RESEARCH_DIR`, else `~/Documents/research`, else `./research`. Every stage reads and writes files here; nothing a later stage needs may live only in the conversation.
+
+| File | Written by | Content |
 |---|---|---|
-| Searches: each `web` query string, plus each `papers` / `repos` / `hn` call | ≤ 30 | a sub-question still has no accepted item |
-| Reads: each `fetch` URL, plus each `repo` and `pdf` call | ≤ 15 | the shortlist is larger than expected and all of it is relevant |
-| Enrichment: `paper` and `usage` calls (free sources) | ≤ 10 each | |
-| Accepted items | 8–15 | the user asks for exhaustive coverage |
-| Frontier window | 365 days | the topic or user names another window |
+| `brief.md` | you, step 1 | request verbatim, tier, scope, budget, the questions Q1…Qn the report must answer |
+| `raw/` | `research.py --save` | full search results and page / PDF / README reads |
+| `sources.jsonl` | `$P source` | one line per work: id S1…, URL identity (deduped), title, kind, date, family |
+| `evidence.jsonl` | `$P evidence` | one line per quote: id E1…, source, the source's own words, locator, claim, conditions, question, stance |
+| `notes/` | you or workers | longer per-paper or per-slice notes; material not used in the report stays here |
+| `analysis.md` | you, step 7 | per question: answer, evidence ids, conflicts and why, conditions, unknowns; your inferences marked |
+| `outline.md` | you, step 8 | per section: question(s), argument, evidence ids, gaps, length range |
+| `draft.md` | writers, step 9 | the report text with `[E12]` citations |
+| `audit.md` | reviewer, step 10 | semantic citation review, counter-evidence, gaps, dead ends, spend |
+| `report.md` | `$P render` | the deliverable: numbered references `[3]` and a generated reference list |
 
-`$R ledger --since <today>` counts searches, reads, and enrichment for every call, keyless ones included, and sums the estimated spend. With keys, expect about $0.05 per topic for search, plus model tokens. Without keys, the keyless Parallel and Exa paths work at lower limits; flags they can't honor come back as `warnings`.
+`$P source` and `$P evidence` append under a lock, so parallel workers share one log and ids stay unique. Both take `--from FILE` (JSON Lines) to add many records in one call, and `--quote -` reads a long quote from stdin.
 
-**Keep JSON out of your context.** A `web -n 10` call can print around 40k characters. Always pass `--save <dir>/<step>.json --brief`: the full result goes to disk with snippets intact, and stdout carries 300-char snippets. Open the saved file (or `jq` it) only for the items you shortlist.
+## Tiers and budgets
+
+| | quick | deep (default) |
+|---|---|---|
+| Use when | one clear question, a materials list, or the user wants it fast | a survey, a design decision, or several sub-questions |
+| Searches / reads | ≤ 20 / ≤ 10 | ≤ 40 / ≤ 25 |
+| Writing | one writer pass from `analysis.md` | section by section (step 9) |
+| Review | `check` + review of key numbers and recommendations | `check` + full semantic review + counter-evidence pass |
+
+Searches count each `web` query string plus each `papers` / `repos` / `hn` call; reads count each `fetch` URL plus each `repo` and `pdf` call; `paper` and `usage` enrichment ≤ 10 each. Raise a budget only when a must-answer question still has no evidence. `$R ledger --since <today>` counts every call and sums the estimated spend (with keys, about $0.05 per topic for search, plus model tokens). Keep room for one gap round.
+
+**Keep JSON out of your context.** Always pass `--save <run>/raw/<step>.json --brief`: the full result goes to disk, and stdout carries 300-char snippets. Open the saved file (or `jq` it) only for items you shortlist.
 
 ## Workflow
 
-1. **Scope card.** Restate the topic as: problem or task, technical object, hard constraints (environment such as Mac or a CPU VPS, date window, license, language, scale or latency target), and exclusions. Ask the user only if an ambiguity would change what gets accepted. Otherwise state your reading and proceed.
+1. **Scope.** `$P init`, then fill `brief.md`: the problem or task, the technical object, hard constraints (environment such as Mac or a CPU VPS, date window, license, language, scale or latency target), exclusions, and the questions Q1…Qn the report must answer. Ask the user only if an ambiguity would change what gets accepted; otherwise state your reading in the brief and proceed.
 
-2. **Query plan.** Write 3–6 complementary sub-queries:
-   - the canonical term plus synonyms (English, and Chinese when the field publishes in Chinese);
-   - method or model names you already know;
-   - benchmark or dataset names;
-   - deployment angles ("production", "serving", "benchmark", "vs").
+2. **Query plan.** 3–6 complementary sub-queries per question: the canonical term plus synonyms (English, and Chinese when the field publishes in Chinese); method or model names you already know; benchmark or dataset names; deployment angles ("production", "serving", "benchmark", "vs"). Write one `--objective` sentence describing what a qualifying source contains; Parallel uses it for ranking and excerpts.
 
-   Write one `--objective` sentence describing what a qualifying source contains; Parallel uses it for ranking and excerpts.
-
-3. **Round 1: retrieve.** `-n` counts per query string, so one `web` call can carry all the sub-queries:
+3. **Round 1: retrieve.** `-n` counts per query string, so one `web` call carries all sub-queries:
    ```bash
-   D=$(mktemp -d)   # working dir for this topic
-   $R web "<q1>" "<q2>" "<q3>" --objective "<objective>" --after <window start> -n 8 --save $D/web1.json --brief
-   $R papers "<term>, <term>, <term>" --objective "<what a qualifying paper shows>" --source all --after <window start> -n 20 --save $D/papers.json --brief
-   $R repos "<core query>" --pushed-after <recent date> -n 10 --save $D/repos.json --brief
-   $R hn "<core query>" --after <window start> --save $D/hn.json --brief   # optional: practitioner signal, counter-examples
+   $R web "<q1>" "<q2>" "<q3>" --objective "<objective>" --after <window start> -n 8 --save $D/raw/web1.json --brief
+   $R papers "<term>, <term>, <term>" --objective "<what a qualifying paper shows>" --source all --after <window start> -n 20 --save $D/raw/papers.json --brief
+   $R repos "<core query>" --pushed-after <recent date> -n 10 --save $D/raw/repos.json --brief
+   $R hn "<core query>" --after <window start> --save $D/raw/hn.json --brief   # optional: practitioner signal, counter-examples
    ```
-   - These can run concurrently. The arXiv and Semantic Scholar rate limits are shared across processes through a lock file.
-   - For hard or rare questions, add `--mode advanced` (needs a Parallel key; keyless calls ignore it and say so in `warnings`).
-   - Use `--category paper|github` for paper-heavy or code-heavy topics.
-   - Use `--provider deepseek` for Chinese-language sources (needs `DEEPSEEK_API_KEY`).
-   - `papers` takes comma-separated terms: alphaXiv uses up to 4 of them as exact keywords plus `--objective` as the semantic question, while the other sources search the whole string. `--difficulty 1-10` (default 3) buys alphaXiv more follow-up rounds; raise it only in the gap round, since it uses more of the account's assistant quota.
+   These can run concurrently (arXiv and Semantic Scholar rate limits are shared through a lock file). For hard or rare questions add `--mode advanced` (needs a Parallel key). Use `--category paper|github` for paper- or code-heavy topics, `--provider deepseek` for Chinese-language sources. `papers` takes comma-separated terms: alphaXiv uses up to 4 as exact keywords plus `--objective` as the semantic question; `--difficulty 1-10` (default 3) buys alphaXiv more follow-up rounds, so raise it only in the gap round.
 
-4. **Candidate pool.** Merge everything into works:
-   - Dedupe by canonical id (DOI > arXiv > repo > canonical URL).
-   - Link paper ↔ repo ↔ model; they are one work.
-   - Drop R ≤ 1 using titles and abstracts. Keep 20–40 candidates.
+4. **Candidate pool.** Merge into works: dedupe by canonical id (DOI > arXiv > repo > canonical URL); a paper, its repo, model, blog post, and benchmark entry are one work. Drop R ≤ 1 using titles and abstracts (`references/rubric.md`). Keep 20–40 candidates.
 
-5. **Read.** Read the top 10–15 in full:
-   - papers: `pdf <arXiv id> "<question>" "<question>" …` (alphaXiv) returns only the pages relevant to your questions, with page numbers, so numbers and settings can be cited as "p.7". Put every question about one paper into a single call; extra questions cost almost nothing. Without `ALPHAXIV_API_KEY`, `fetch` the arXiv abs/HTML or PDF URL with `--objective` and raise `--max-chars` when the tables sit late in the paper.
-   - repos: `repo OWNER/NAME` includes the README (raise `--max-chars` for long result tables).
+5. **Read, and record evidence as you read.** Read the top candidates in full:
+   - papers: `$R pdf <arXiv id> "<question>" "<question>" … --save $D/raw/pdf-<id>.json` (alphaXiv) returns only the relevant pages, page-numbered; put every question about one paper into one call. Without `ALPHAXIV_API_KEY`, `fetch` the arXiv abs/HTML or PDF URL with `--objective` and raise `--max-chars` when tables sit late in the paper.
+   - repos: `$R repo OWNER/NAME --save …` includes the README (raise `--max-chars` for long result tables).
    - blogs and docs: `fetch` with `--objective`. If `warnings` says the page is mostly navigation, try the raw or source URL rather than spending another read.
 
-   Pull the quotes that decide relevance and each axis. A search excerpt counts as evidence only when the quote itself carries the claim. Benchmark conditions, licenses, and deployment requirements need the full source. Anything supported only by an excerpt stays `tentative`.
+   Right after each read: `$P source $D --url … --title … --kind … --date … --raw $D/raw/<file>.json`, then one `$P evidence` per quote that decides relevance, an axis, or an answer: the source's own words, a locator (page, section, table, README heading), the conditions numbers depend on (dataset, version, hardware, judge, baseline), the question id, and `--stance contradicts` for counter-evidence. A search excerpt counts only when the quote itself carries the claim; benchmark conditions, licenses, and deployment requirements need the full source. Longer reading notes go to `notes/<source id>.md`.
 
-6. **Enrich only the axis a candidate is trying to pass.**
-   - Frontier: `paper ID` (arXiv v1 and latest version dates, citations, HF upvotes). Date the work by arXiv v1 when there is one. A `published` of plain `YYYY` is year precision only, so don't award finer date points than that supports.
-   - Practical: `repo` (release, license, `stars_30d`, archived) and `usage "<import or config pattern>"` (independent real-world callers). GitHub often reports no license for model repos; check the LICENSE file or the HF model card before failing the license constraint. Production write-ups come through `web` / `fetch`.
-   - Performance: the task's official benchmark or leaderboard, or the paper's table via `pdf` (page-cited) or `fetch`. Confirm dataset, version, settings, and baseline.
+6. **Score and fill gaps.** Enrich only the axis a candidate is trying to pass (frontier: `paper ID`; practical: `repo`, `usage "<import pattern>"`, production write-ups; performance: the official benchmark or the paper's table via `pdf`). Score with `references/rubric.md`: R, passing axes, a confidence for each; `tentative` goes to "to verify". Then one **gap round**, inside the budget, for every must-answer question or axis with no accepted evidence, and for counter-evidence on the main recommendation (failures, negative reproductions, outdated behavior). Use targeted queries (`--mode advanced`, `--include-domain`, `--category`, exact method names from related work). Then stop and report the gap rather than padding.
 
-7. **Score** with `references/rubric.md`. Each item gets R, the axes it passes, and a confidence for each (`confirmed` / `supported` / `tentative`). `tentative` goes to "To verify", not "Accepted".
+7. **Analysis.** Write `analysis.md` from `evidence.jsonl` and `notes/`, not from memory: for each question, the answer, the evidence ids it rests on, conflicts and what explains them (different conditions vs a real contradiction; sources in one `family` count once), the conditions under which it holds, and what remains unknown. Mark your own inferences `[推断]` / `[inference]`.
 
-8. **Gap round** (at most one, inside the budget). Do it for any sub-question or axis with no accepted item. Use targeted queries (`--mode advanced`, `--include-domain`, `--category`, or an exact method name taken from a paper's related work). Then stop, and report the gap rather than padding the list.
+8. **Outline.** Write `outline.md` as an evidence map: per section, the question(s) it answers, its argument in one sentence, the evidence ids it uses, open gaps, and a length range. Shape it with `references/report-template.md`. If a gap would change a conclusion and budget remains, go back to step 6 once; new evidence may reorder the outline. Don't revise the outline more than twice.
 
-9. **Report** using `references/report-template.md`. Take the spend from `$R ledger --since <today>`.
+9. **Write `draft.md`.** Put `[E12]` (or `[E3, E7]`) right after each claim it supports; numbers keep their conditions and dates; unknowns stay visible as unknowns. Do not write a reference list: `render` builds it.
+   - quick: one pass from `brief.md`, `analysis.md`, `outline.md`, and the evidence the outline cites.
+   - deep: one section at a time, each in a fresh context (a sub-agent when your runtime has them, otherwise re-read the files before each section), following `references/writer.md`: the writer reads the brief, the outline, the section's evidence and its raw source passages, and the summary of the previous section, and appends its section. Independent sections can be written in parallel into `notes/section-NN.md` and joined in outline order. Write the summary and conclusions last.
+
+10. **Check and review.** `$P check $D` must report no errors: unknown evidence ids, malformed citations, numbers with no citation, questions missing from the outline. Then the semantic review in `references/reviewer.md`, by a separate sub-agent when available: every key number and every recommendation goes back to its quote or raw passage and is judged supports / partial / contradicts / unsupported / source unavailable; the rest is sampled with the denominator stated; deep tier adds the counter-evidence pass. Record it in `audit.md`. Fix by adding evidence, narrowing the claim, or marking it unknown — never by attaching a loosely related citation.
+
+11. **Render and deliver.** `$P render $D` writes `report.md` (citations become `[1]`, `[2]` with a reference list: title, URL, kind, date, and the locators used). Put the actual spend from `$R ledger --since <today>` in the report's method section. If the environment's instructions (AGENTS.md, a project rule) say where reports are published, do that. Reply in the chat with the report path, the conclusions that matter most, and the main limits and gaps.
+
+## Parallel workers (deep tier, when sub-agents exist)
+
+Split by question or by independent slice, not by source type. Give each worker the run directory, its question ids, its share of the budget, and these rules: save reads under `raw/`, register sources and evidence with `$P … --by <worker>`, write longer notes to `notes/<worker>.md`, and return only the note path plus a five-line summary of what it found and what is still missing. Workers never write `analysis.md`, `outline.md`, `draft.md`, or `report.md`; the main agent owns those. Parallelism buys independent reading, not voting: several workers repeating one source are still one source.
 
 ## Provider choice (`research.py web --provider ...`)
 
@@ -88,7 +104,7 @@ $R doctor                      # which providers have keys / work right now, and
 
 Paper sources:
 - OpenAlex: broad recall, dedupe, citation counts, and the trend `citations_this_year` / `citations_last_year`.
-- alphaXiv (with `ALPHAXIV_API_KEY`): keyword + embedding search with an agentic follow-up loop, strongest on recent arXiv work; returns 5–15 papers with first-publication date, institutions, and community votes/views (`alphaxiv_votes`, `alphaxiv_views`, attention only). Its `pdf` command reads papers page-cited (step 5). Search and `pdf` use the account's assistant quota, whose size alphaXiv does not publish; feeds are free.
+- alphaXiv (with `ALPHAXIV_API_KEY`): keyword + embedding search with an agentic follow-up loop, strongest on recent arXiv work; returns 5–15 papers with first-publication date, institutions, and community votes/views (attention only). Its `pdf` command reads papers page-cited. Search and `pdf` use the account's assistant quota, whose size alphaXiv does not publish; feeds are free.
 - arXiv: first-release dates.
 - Hugging Face Papers: AI frontier, with linked models and code.
 - paperswithcode.co: paper → code → results; verify every number against the original.
@@ -106,9 +122,15 @@ Never ask the user to paste a key into the chat, and never write one there yours
 
 ## Anti-patterns
 
+- Writing the report from memory of the conversation instead of from `evidence.jsonl`, `analysis.md`, and the raw passages.
+- Pasting the report, or a long summary of it, into the chat instead of the file path.
+- One citation covering a whole paragraph, list, or table; a related URL attached to a claim it does not state.
+- Dropping uncertain items from the report. Unknowns are written as unknown, with what was tried.
 - Ranking by popularity. Stars, citations, upvotes, and HN points order candidates; they never qualify one.
 - Treating vendor comparison pages, listicles, or "awesome" lists as evidence. Follow them to originals.
-- Counting the paper, the blog, and the repo of one work as three items.
+- Counting the paper, the blog, and the repo of one work as several sources or items.
 - Claiming deployment or performance you did not see measured. Write "not run".
+- Word count, source count, or number of agents as a quality target. Length follows the questions.
+- A generic "reflect and improve the whole report" pass. Revisions need new evidence or a named failure.
 - Using retired sources (Open LLM Leaderboard, paperswithcode.com, Bing Search API).
 - Spending the whole budget on round 1. Keep room for one gap round.
