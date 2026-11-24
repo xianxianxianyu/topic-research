@@ -578,7 +578,11 @@ def web_parallel(spec):
     account(price=f"parallel/search-{spec.mode}", n=len(spec.queries))
     for w in data.get("warnings") or []:
         warn(f"parallel: {w.get('message')}")
-    return [[parallel_item(r, "web", SNIPPET_CAP) for r in data.get("results") or []]]
+    results = data.get("results") or []
+    if len(results) < total and len(spec.queries) > 1:
+        warn(f"parallel: asked for {total} results over {len(spec.queries)} query strings, got {len(results)}; "
+             "one request is capped, so split the query strings over several calls when you need more")
+    return [[parallel_item(r, "web", SNIPPET_CAP) for r in results]]
 
 
 def web_parallel_mcp(spec):
@@ -1537,11 +1541,21 @@ def local_day(ts: str) -> str:
         return (ts or "")[:10]
 
 
+def on_or_after(ts: str, since: str) -> bool:
+    """A date compares with the row's local day; a timestamp compares instants (naive ones are local time)."""
+    if len(since) == 10:
+        return local_day(ts) >= since
+    try:
+        return dt.datetime.fromisoformat(ts).astimezone() >= dt.datetime.fromisoformat(since).astimezone()
+    except (TypeError, ValueError):
+        return False
+
+
 def cmd_ledger(a):
     """Calls and spend per provider and overall, plus the budget counts the skill defines: searches (each `web`
     query string, each papers/repos/hn call), reads (each fetch URL, each repo/pdf call), enrich (paper/usage calls).
     Budget counts come from one row per command invocation, not from the HTTP calls behind it (a `repo` read makes
-    several GitHub requests). --since compares against each row's local date."""
+    several GitHub requests). --since takes a local date or a run's start timestamp."""
     path, providers = ledger_path(), {}
     budget = dict.fromkeys(LEDGER_BUCKETS.values(), 0)
     try:
@@ -1550,7 +1564,7 @@ def cmd_ledger(a):
     except FileNotFoundError:
         rows = []
     for r in rows:
-        if a.since and local_day(r.get("ts")) < a.since:
+        if a.since and not on_or_after(r.get("ts"), a.since):
             continue
         bucket = LEDGER_BUCKETS.get(r.get("kind"))
         if r.get("budget"):
@@ -1579,6 +1593,15 @@ def date_arg(value: str) -> str:
         dt.datetime.strptime(value, "%Y-%m-%d")
     except ValueError:
         raise argparse.ArgumentTypeError(f"expected YYYY-MM-DD, got {value!r}") from None
+    return value
+
+
+def since_arg(value: str) -> str:
+    """A local date (YYYY-MM-DD), or the ISO timestamp `report.py init` prints as a run's start."""
+    try:
+        dt.datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected YYYY-MM-DD or an ISO timestamp, got {value!r}") from None
     return value
 
 
@@ -1651,7 +1674,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("doctor", help="check keys and endpoints")
     lg = add("ledger", help="calls and estimated spend")
-    lg.add_argument("--since", type=date_arg, help="local date")
+    lg.add_argument("--since", type=since_arg, help="local date, or a run's start timestamp from `report.py init`")
     return p
 
 

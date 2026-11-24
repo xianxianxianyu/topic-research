@@ -36,7 +36,8 @@ BRIEF_TEMPLATE = """# {topic}
 - Request (verbatim): {request}
 - Tier: {tier}
 - Scope: problem or task / technical object / hard constraints (environment, date window, license, language, scale) / exclusions
-- Budget: searches ≤ {searches}, reads ≤ {reads} (counted by `research.py ledger`)
+- Budget: searches ≤ {searches}, reads ≤ {reads}
+- Started: {started} (this run's counts and estimated spend: `research.py ledger --since {started}`)
 
 ## Questions the report must answer
 <!-- One line each, "- Q1: …". Write them before searching; add a Q when reading shows a question the user needs answered. -->
@@ -142,12 +143,16 @@ def cmd_init(a):
         path, n = os.path.join(base, f"{name}-{n}"), n + 1
     for sub in ("notes", "raw"):
         os.makedirs(os.path.join(path, sub))
-    searches, reads = TIER_BUDGET[a.tier]
+    default_searches, default_reads = TIER_BUDGET[a.tier]
+    searches, reads = a.searches or default_searches, a.reads or default_reads
+    started = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     write_atomic(os.path.join(path, BRIEF), BRIEF_TEMPLATE.format(
-        topic=a.topic, request=(a.request or a.topic).replace("\n", " "), tier=a.tier, searches=searches, reads=reads))
+        topic=a.topic, request=(a.request or a.topic).replace("\n", " "), tier=a.tier, searches=searches, reads=reads,
+        started=started))
     for f in (SOURCES, EVIDENCE):
         open(os.path.join(path, f), "a").close()
-    return {"dir": path, "tier": a.tier, "budget": {"searches": searches, "reads": reads}}
+    return {"dir": path, "tier": a.tier, "budget": {"searches": searches, "reads": reads}, "started": started,
+            "spend": f"research.py ledger --since {started}"}
 
 
 def source_key(url: str) -> str:
@@ -164,7 +169,7 @@ def default_family(key: str) -> str:
     return key
 
 
-def add_sources(run: str, records: list) -> list:
+def add_sources(run: str, records: list, by: str | None = None) -> list:
     out = []
     with locked(run):
         rows = read_jsonl(os.path.join(run, SOURCES))
@@ -182,10 +187,12 @@ def add_sources(run: str, records: list) -> list:
                 out.append({"id": by_key[key]["id"], "new": False, "key": key})
                 continue
             raw = rec.get("raw")
+            if raw and not os.path.isabs(raw):   # relative: inside the run directory if it is there, else from cwd
+                raw = os.path.join(run, raw) if os.path.exists(os.path.join(run, raw)) else os.path.abspath(raw)
             row = research.prune({
                 "id": f"S{len(rows) + len(new) + 1}", "key": key, "url": url, "title": title, "kind": kind,
                 "date": research.day(rec.get("date")), "family": rec.get("family") or default_family(key),
-                "raw": os.path.relpath(os.path.abspath(raw), run) if raw else None, "added": now()})
+                "raw": os.path.relpath(raw, run) if raw else None, "by": rec.get("by") or by, "added": now()})
             new.append(row)
             by_key[key] = row
             out.append({"id": row["id"], "new": True, "key": key})
@@ -199,7 +206,7 @@ def cmd_source(a):
         {"url": a.url, "title": a.title, "kind": a.kind, "date": a.date, "family": a.family, "raw": a.raw}]
     if not a.from_file and not a.url:
         raise Fail("--url is required (or --from FILE)")
-    out = add_sources(run, records)
+    out = add_sources(run, records, a.by)
     return out[0] if not a.from_file else {"items": out}
 
 
@@ -396,6 +403,8 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("topic")
     i.add_argument("--request", help="the user's request, verbatim (default: the topic)")
     i.add_argument("--tier", choices=list(TIER_BUDGET), default="deep")
+    i.add_argument("--searches", type=int, help="search budget when the user set one (default: by tier)")
+    i.add_argument("--reads", type=int, help="read budget when the user set one (default: by tier)")
     i.add_argument("--base", help="parent directory (default: $TOPIC_RESEARCH_DIR, else ~/Documents/research)")
 
     s = sub.add_parser("source", help="register a source; the same URL identity returns the existing id")
@@ -403,9 +412,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--url")
     s.add_argument("--title")
     s.add_argument("--kind", choices=KINDS, default="web")
-    s.add_argument("--date", help="first publication (arXiv v1) or release date, YYYY-MM-DD or YYYY")
+    s.add_argument("--date", help="first publication (arXiv v1) or first release, YYYY-MM-DD or YYYY; omit when unknown")
     s.add_argument("--family", help="independence group: sources of one project or one author count once")
-    s.add_argument("--raw", help="saved full text of the source (a research.py --save file under raw/)")
+    s.add_argument("--raw", help="saved full text of the source (a research.py --save file); stored relative to the run directory")
+    s.add_argument("--by", help="worker name, when several agents share the run")
     s.add_argument("--from", dest="from_file", metavar="FILE", help="JSON Lines of {url,title,kind,date,family,raw}")
 
     e = sub.add_parser("evidence", help="record a quote from a source that supports or contradicts a claim")

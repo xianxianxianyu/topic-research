@@ -7,7 +7,7 @@ The report explains and decides; it is not a list of links. Every main route get
 ```markdown
 # <Topic>: <report | 调研报告> (<date>)
 
-> **Scope.** <one sentence: problem, constraints, date window, exclusions> · **Tier** quick|deep · **Search** <n> searches, <n> reads, <n> sources, <n> evidence quotes · **Cost** $<ledger total_usd>
+> **Scope.** <one sentence: problem, constraints, date window, exclusions> · **Tier** quick|deep · **Search** <n> searches, <n> reads, <n> sources, <n> evidence quotes · **Estimated cost** $<ledger total_usd>
 
 ## Conclusions
 <The 3–6 things the user should take away, each one or two sentences, most important first, each with its evidence [E..].
@@ -55,6 +55,6 @@ Rules:
 - One citation per claim, placed right after it; a table row or list item cites its own evidence.
 - Facts, the authors' interpretations, and your inferences stay distinguishable.
 - Mark "not run" for anything you did not execute; do not imply you deployed it.
-- Every work has a date, and the text says whether it is first release or last update.
-- Spend comes from `research.py ledger --since <today>`, not from estimates.
-- The headings "Method", "Cost", and "Appendix" (方法 / 花费 / 附录) are exempt from the uncited-number check, so keep the run's own counts there and nowhere else.
+- Every work has a date, and the text says whether it is first release or last update; "date unknown" when it is.
+- Counts and spend come from `research.py ledger --since <started>` (the time in brief.md); call the spend estimated (list prices).
+- The run's own counts may appear only in the title block (the scope line) and in sections headed Method, Cost, or Appendix (方法 / 花费 / 附录); those are exempt from the uncited-number check.
