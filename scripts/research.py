@@ -179,7 +179,7 @@ def ledger_path() -> str:
 def _log_call(url: str, headers: dict, status) -> None:
     s = urllib.parse.urlsplit(url)
     row = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "command": RUN.command,
-           "kind": KINDS.get(RUN.command), "provider": HOST_PROVIDER.get(s.hostname, s.hostname),
+           "provider": HOST_PROVIDER.get(s.hostname, s.hostname),
            "endpoint": s.path[:80] or "/", "keyless": not any(h.lower() in AUTH_HEADERS for h in headers),
            "status": status, "n": 1, "est_usd": 0.0}
     _local.row = row
@@ -1538,9 +1538,12 @@ def local_day(ts: str) -> str:
 
 
 def cmd_ledger(a):
-    """Calls, searches/reads/enrich counts (query strings, URLs, ids served) and spend, per provider and overall;
-    --since compares against each row's local date."""
+    """Calls and spend per provider and overall, plus the budget counts the skill defines: searches (each `web`
+    query string, each papers/repos/hn call), reads (each fetch URL, each repo/pdf call), enrich (paper/usage calls).
+    Budget counts come from one row per command invocation, not from the HTTP calls behind it (a `repo` read makes
+    several GitHub requests). --since compares against each row's local date."""
     path, providers = ledger_path(), {}
+    budget = dict.fromkeys(LEDGER_BUCKETS.values(), 0)
     try:
         with open(path, encoding="utf-8") as f:
             rows = [json.loads(line) for line in f if line.strip()]
@@ -1549,15 +1552,18 @@ def cmd_ledger(a):
     for r in rows:
         if a.since and local_day(r.get("ts")) < a.since:
             continue
-        t = providers.setdefault(r.get("provider"), {"calls": 0, "keyless_calls": 0, "searches": 0, "reads": 0,
-                                                     "enrich": 0, "est_usd": 0.0})
+        bucket = LEDGER_BUCKETS.get(r.get("kind"))
+        if r.get("budget"):
+            budget[bucket] += r.get("n") or 1
+            continue
+        if bucket:   # HTTP rows written before budget rows existed carried the kind themselves
+            budget[bucket] += r.get("n") or 1
+        t = providers.setdefault(r.get("provider"), {"calls": 0, "keyless_calls": 0, "est_usd": 0.0})
         t["calls"] += 1
         t["keyless_calls"] += bool(r.get("keyless"))
-        if r.get("kind") in LEDGER_BUCKETS:
-            t[LEDGER_BUCKETS[r["kind"]]] += r.get("n") or 1
         t["est_usd"] = round(t["est_usd"] + (r.get("est_usd") or 0), 8)
-    totals = {k: sum(t[k] for t in providers.values()) for k in ("calls", "searches", "reads", "enrich")}
-    return {"path": path, "since": a.since, "providers": providers, **totals,
+    return {"path": path, "since": a.since, "providers": providers,
+            "calls": sum(t["calls"] for t in providers.values()), **budget,
             "total_usd": round(sum(t["est_usd"] for t in providers.values()), 6)}
 
 
@@ -1698,6 +1704,11 @@ def main(argv=None) -> int:
     except Exception as e:  # noqa: BLE001 - the contract is one JSON object, even for bugs
         out, code = {"command": getattr(a, "command", command), "error": f"{type(e).__name__}: {e}",
                      "hint": "unexpected failure in research.py"}, 2
+    kind = KINDS.get(getattr(a, "command", None) or "")
+    if CALLS and kind in LEDGER_BUCKETS:   # the budget unit is what was asked for, not the HTTP calls behind it
+        CALLS.append({"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "command": a.command,
+                      "kind": kind, "budget": True, "est_usd": 0.0,
+                      "n": len(a.query) if a.command == "web" else len(a.url) if a.command == "fetch" else 1})
     flush_ledger()
     if code == 0:
         out.update(warnings=WARNINGS, cost_usd=round(sum(r["est_usd"] for r in CALLS), 6))
