@@ -11,10 +11,11 @@ Use it for requests like "survey X", "find the best approaches, tools, or papers
 The workflow guards against three places where research loses information: evidence that no longer fits the context window, sub-agents summarizing to the main agent, and one-shot writing from compressed notes.
 
 1. `init` creates a run directory and a `brief.md` that holds the questions the report must answer.
-2. Retrieval results go to `raw/`. Every source and every quote is logged to `sources.jsonl` / `evidence.jsonl` (append-only, lock-protected, safe for parallel workers).
-3. The agent writes `analysis.md` and an evidence-map `outline.md`, then `draft.md` with `[E12]`-style citations.
-4. `check` flags unknown evidence ids, malformed citations, numbers without a citation, and questions missing from the outline. A separate review pass records citation verdicts in `audit.md`.
-5. `render` produces `report.md` with numbered references and the locators actually used.
+2. Multi-perspective light exploration (`scripts/explore_plan_workflow.py` on Antigravity `run_workflow`, or isolated passes elsewhere) builds a dynamic 4-block `outline.md` merged by a search-enabled Judge, validated by `report.py check-outline` (with optional `deep`-tier Critic `HP#` gap review and lossless rollback).
+3. Retrieval results go to `raw/`. Every source and every quote is logged to `sources.jsonl` / `evidence.jsonl` (append-only, lock-protected, safe for parallel workers).
+4. The agent writes `analysis.md`, binds `[E#]` evidence into `outline.md`, and writes `draft.md` with `[E12]`-style citations.
+5. `check` flags unknown evidence ids, malformed citations, numbers without a citation, and questions missing from the outline. A separate review pass records citation verdicts in `audit.md`.
+6. `render` produces `report.md` with numbered references and the locators actually used.
 
 `SKILL.md` is the full agent-facing procedure. `references/` holds the acceptance rubric, the report template, and the writer and reviewer briefs.
 
@@ -79,7 +80,7 @@ $P render $D       # writes $D/report.md
 $R ledger --since <start time printed by init>   # call counts and estimated spend
 ```
 
-Retrieval subcommands: `web`, `fetch`, `papers`, `pdf`, `paper`, `repos`, `repo`, `usage`, `hn`, `doctor`, `ledger`. Run directory subcommands: `init`, `source`, `evidence`, `check`, `render`. Every command accepts `--help`.
+Retrieval subcommands: `web`, `fetch`, `papers`, `pdf`, `paper`, `repos`, `repo`, `usage`, `hn`, `doctor`, `ledger`. Run directory subcommands: `init`, `source`, `evidence`, `check-outline`, `check`, `render`. Every command accepts `--help`.
 
 ## Tiers
 

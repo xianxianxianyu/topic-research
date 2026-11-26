@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import research  # noqa: E402  (shares URL identity and date normalization with the retrieval CLI)
@@ -30,6 +31,22 @@ LOOSE_CITE = re.compile(r"\[[^\]\n]*\bE\d+[^\]\n]*\]")
 NO_CITE_HEADING = re.compile(r"方法|花费|附录|method|cost|appendix", re.I)
 NUMBER = re.compile(r"\d+(?:\.\d+)?\s*%|\b\d+\.\d+\b|\b\d{2,}\b")
 PLACEHOLDER = re.compile(r"\bTODO\b|\bTBD\b|待补|待定|\?\?\?|<!--\s*gaps:")
+OUTLINE_H2 = re.compile(r"^##\s+S(\d+)\s*(?:[｜|:：]|\s+)(.+?)\s*$")
+OUTLINE_H3 = re.compile(r"^###\s+S(\d+)\.(\d+)\s*(?:[｜|:：]|\s+)(.+?)\s*$")
+OUTLINE_EXEMPT_H2 = re.compile(
+    r"^##\s+(?:全局研究边界|global\s+research\s+boundaries|已拒绝的高优线索|rejected\s+high-priority\s+leads|变更记录|revision\s+log)\b",
+    re.I,
+)
+OUTLINE_REJECTED_H = re.compile(r"^#{2,3}\s+(?:已拒绝的高优线索|rejected\s+high-priority\s+leads)\b", re.I)
+OUTLINE_H4_KEYS = (
+    ("scope", re.compile(r"^(?:内容范围|what\s+to\s+cover|scope)\s*$", re.I)),
+    ("questions", re.compile(r"^(?:研究问题|research\s+questions?)\s*$", re.I)),
+    ("entities", re.compile(r"^(?:必需实体\s*/?\s*案例|必需实体与案例|required\s+entities(?:\s*/\s*cases)?)\s*$", re.I)),
+    ("leads", re.compile(r"^(?:来源线索|source\s+leads?)\s*$", re.I)),
+)
+URL_RE = re.compile(r"https?://[^\s<>()\[\]{}\"'`“”‘’、，。；]+", re.I)
+HP_RE = re.compile(r"\bHP(\d+)\b", re.I)
+MIN_OUTLINE_SUBSECTIONS = {"quick": 3, "deep": 6}
 
 BRIEF_TEMPLATE = """# {topic}
 
@@ -251,6 +268,248 @@ def questions(run: str) -> list:
     return re.findall(r"^\s*-\s*(Q\d+)\s*[:：]\s*\S", read_text(os.path.join(run, BRIEF)), re.M)
 
 
+def brief_tier(run: str) -> str:
+    m = re.search(r"^\s*-\s*Tier\s*[:：]\s*(quick|deep)\b", read_text(os.path.join(run, BRIEF)), re.I | re.M)
+    return m.group(1).lower() if m else "deep"
+
+
+def _norm_token(text: str) -> str:
+    s = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    s = re.sub(r"[‐‑‒–—−]", "-", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip(" \t\r\n.,;:!?，。；：！？`*_[]()")
+
+
+def _extract_urls(text: str) -> list:
+    seen, out = set(), []
+    for raw in URL_RE.findall(text):
+        u = raw.rstrip(".,;:!?，。；：！？\"'`”’」』】》")
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _extract_entities(block_text: str) -> list:
+    labels, seen = [], set()
+    for line in block_text.splitlines():
+        item = re.sub(r"^\s*[-*+]\s+", "", line).strip()
+        if not item or re.search(r"^(?:none|none identified|暂无|待确认|无)\b", item, re.I):
+            continue
+        item = re.sub(r"\s*\(?\bHP\d+\b\)?\s*", " ", item, flags=re.I).strip()
+        linked = re.match(r"\[([^]]+)\]\([^)]+\)", item)
+        if linked:
+            item = linked.group(1).strip()
+        item = re.sub(r"[*_`]", "", item)
+        item = re.split(r"\s*(?:—|–|\s-\s|:|：)\s*", item, maxsplit=1)[0].strip()
+        key = _norm_token(item)
+        if 2 <= len(key) <= 100 and key not in seen:
+            seen.add(key)
+            labels.append(item)
+    return labels
+
+
+def _parse_outline(text: str) -> dict:
+    """Parse Markdown-first dynamic outline (## S1 / ### S1.1 / 4 literal H4 blocks)."""
+    sections, subsections, non_exempt_h2 = [], [], []
+    cur_h2, cur_sub, cur_h4 = None, None, None
+    code = False
+    for i, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            code = not code
+            if cur_sub and cur_h4:
+                cur_sub["blocks"][cur_h4].append(line)
+            continue
+        if code:
+            if cur_sub and cur_h4:
+                cur_sub["blocks"][cur_h4].append(line)
+            continue
+        if line.startswith("## ") and not line.startswith("### "):
+            cur_sub, cur_h4 = None, None
+            m = OUTLINE_H2.match(line)
+            if m:
+                cur_h2 = {"num": int(m.group(1)), "id": f"S{m.group(1)}", "title": m.group(2).strip(), "line": i}
+                sections.append(cur_h2)
+            elif OUTLINE_EXEMPT_H2.match(line):
+                cur_h2 = None
+            else:
+                cur_h2 = None
+                non_exempt_h2.append((i, line.strip()))
+            continue
+        if line.startswith("### ") and not line.startswith("#### "):
+            cur_h4 = None
+            m = OUTLINE_H3.match(line)
+            if m:
+                cur_sub = {
+                    "parent": int(m.group(1)), "num": int(m.group(2)),
+                    "id": f"S{m.group(1)}.{m.group(2)}", "title": m.group(3).strip(),
+                    "line": i, "enclosing_h2": cur_h2["num"] if cur_h2 else None,
+                    "blocks": {},
+                }
+                subsections.append(cur_sub)
+            else:
+                cur_sub = None
+            continue
+        if line.startswith("#### ") and cur_sub is not None:
+            heading = line[5:].strip()
+            matched = next((k for k, pat in OUTLINE_H4_KEYS if pat.match(heading)), None)
+            cur_h4 = matched
+            if matched is not None:
+                cur_sub["blocks"].setdefault(matched, [])
+            continue
+        if cur_sub is not None and cur_h4 is not None:
+            cur_sub["blocks"][cur_h4].append(line)
+    return {"sections": sections, "subsections": subsections, "non_exempt_h2": non_exempt_h2}
+
+
+def check_outline(
+    run: str,
+    outline_path: str,
+    critique_path: str | None = None,
+    baseline_path: str | None = None,
+    min_subsections: int | None = None,
+) -> dict:
+    if not os.path.isfile(outline_path):
+        raise Fail(f"no outline to check: {outline_path}", hint="run Stage 1 exploration/merge to write outline.md")
+    text = read_text(outline_path)
+    errors, warnings = [], []
+    stripped = text.lstrip()
+    if stripped.startswith("{") or stripped.startswith("[") or re.match(r"^```json\b", stripped, re.I):
+        errors.append("outline.md must be Markdown-first, not JSON")
+    first_nonempty = next((ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("<!--")), "")
+    if not first_nonempty.startswith("# "):
+        errors.append("outline.md must begin with a level-1 Markdown title (`# ...`)")
+
+    parsed = _parse_outline(text)
+    sections, subs = parsed["sections"], parsed["subsections"]
+    tier = brief_tier(run)
+    min_subs = min_subsections if min_subsections is not None else MIN_OUTLINE_SUBSECTIONS.get(tier, 6)
+
+    if not sections:
+        errors.append("outline.md has no numbered main sections (`## S1｜...`)")
+    else:
+        nums = [s["num"] for s in sections]
+        if nums != list(range(1, len(nums) + 1)):
+            errors.append(f"main section IDs must be consecutive S1..S{len(nums)}, got {[s['id'] for s in sections]}")
+    for line_no, heading in parsed["non_exempt_h2"]:
+        warnings.append(f"line {line_no}: unnumbered H2 heading `{heading}` (use `## S<n>｜...` for main sections)")
+
+    if len(subs) < min_subs:
+        errors.append(f"outline.md has {len(subs)} subsection(s); need at least {min_subs} for {tier} tier")
+
+    seen_sub, by_parent = set(), {}
+    all_entities, all_lead_urls = [], []
+    required_labels = {
+        "scope": "内容范围 / What to Cover",
+        "questions": "研究问题 / Research Questions",
+        "entities": "必需实体 / 案例 / Required Entities / Cases",
+        "leads": "来源线索 / Source Leads",
+    }
+    for sub in subs:
+        sid = sub["id"]
+        if sid in seen_sub:
+            errors.append(f"line {sub['line']}: duplicate subsection ID {sid}")
+        seen_sub.add(sid)
+        if sub["enclosing_h2"] != sub["parent"]:
+            errors.append(f"line {sub['line']}: subsection {sid} sits under S{sub['enclosing_h2']} instead of S{sub['parent']}")
+        by_parent.setdefault(sub["parent"], []).append(sub["num"])
+        for key, label in required_labels.items():
+            body = "\n".join(sub["blocks"].get(key, [])).strip()
+            if key not in sub["blocks"]:
+                errors.append(f"{sid}: missing required H4 block `#### {label}`")
+            elif not body:
+                errors.append(f"{sid}: required H4 block `#### {label}` is empty")
+        ent_body = "\n".join(sub["blocks"].get("entities", []))
+        lead_body = "\n".join(sub["blocks"].get("leads", []))
+        all_entities.extend(_extract_entities(ent_body))
+        sub_urls = _extract_urls(lead_body)
+        all_lead_urls.extend(sub_urls)
+        if lead_body.strip() and not sub_urls and not re.search(r"待检索|待补查|to fetch|none identified", lead_body, re.I):
+            warnings.append(f"{sid}: 来源线索 / Source Leads lists no http(s) URL (add search-grounded leads or mark `待检索`)")
+
+    for parent, child_nums in sorted(by_parent.items()):
+        if child_nums != list(range(1, len(child_nums) + 1)):
+            errors.append(f"S{parent} subsections must be consecutive S{parent}.1..S{parent}.{len(child_nums)}, got {child_nums}")
+
+    # Brief Q1..Qn coverage (error in Stage 1 so no user question is silently dropped)
+    qs = questions(run)
+    covered_qs = [q for q in qs if re.search(rf"\b{q}\b", text)]
+    for q in qs:
+        if q not in covered_qs:
+            errors.append(f"{q} from brief.md is not mapped in outline.md")
+
+    # Guard against fake [E#] citations in Stage 1 (leads != evidence)
+    evidence_ids = {r["id"] for r in read_jsonl(os.path.join(run, EVIDENCE))}
+    for i, line in enumerate(text.splitlines(), 1):
+        for g in CITE.findall(line):
+            for eid in (x.strip() for x in re.split(r"[,，;；]", g)):
+                if eid not in evidence_ids:
+                    errors.append(f"line {i}: unknown evidence citation [{eid}] in outline.md (leads are not evidence)")
+        if PLACEHOLDER.search(line):
+            warnings.append(f"line {i}: placeholder left in outline.md: {line.strip()[:80]}")
+
+    # Optional Critic HP# disposition check
+    hp_total, hp_resolved = 0, 0
+    if critique_path:
+        if not os.path.isfile(critique_path):
+            raise Fail(f"critique file not found: {critique_path}")
+        crit_text = read_text(critique_path)
+        hp_ids = sorted({f"HP{m}" for m in HP_RE.findall(crit_text)}, key=lambda x: int(x[2:]))
+        present_hp = {f"HP{m}" for m in HP_RE.findall(text)}
+        hp_total = len(hp_ids)
+        hp_resolved = len([h for h in hp_ids if h in present_hp])
+        for h in hp_ids:
+            if h not in present_hp:
+                errors.append(f"Critic lead {h} was neither absorbed nor explicitly rejected in outline.md")
+
+    # Optional lossless non-regression check against Judge baseline
+    if baseline_path:
+        if not os.path.isfile(baseline_path):
+            raise Fail(f"baseline file not found: {baseline_path}")
+        base_text = read_text(baseline_path)
+        base_parsed = _parse_outline(base_text)
+        after_urls = set(_extract_urls(text))
+        after_norm = _norm_token(text)
+        for u in _extract_urls(base_text):
+            if u not in after_urls:
+                errors.append(f"lossless guard: revision dropped baseline lead URL {u}")
+        base_entities = []
+        for sub in base_parsed["subsections"]:
+            base_entities.extend(_extract_entities("\n".join(sub["blocks"].get("entities", []))))
+        seen_e = set()
+        for ent in base_entities:
+            k = _norm_token(ent)
+            if k in seen_e:
+                continue
+            seen_e.add(k)
+            if k not in after_norm:
+                errors.append(f"lossless guard: revision dropped baseline entity `{ent}`")
+
+    return {
+        "errors": errors,
+        "warnings": warnings,
+        "stats": {
+            "tier": tier,
+            "sections": len(sections),
+            "subsections": len(subs),
+            "questions_covered": len(covered_qs),
+            "questions_total": len(qs),
+            "entities": len(set(_norm_token(e) for e in all_entities)),
+            "lead_urls": len(set(all_lead_urls)),
+            "hp_total": hp_total,
+            "hp_resolved": hp_resolved,
+        },
+    }
+
+
+def cmd_check_outline(a):
+    run = run_dir(a.dir)
+    outline_path = os.path.abspath(a.outline) if a.outline else os.path.join(run, OUTLINE)
+    critique_path = os.path.abspath(a.critique) if a.critique else None
+    baseline_path = os.path.abspath(a.baseline) if a.baseline else None
+    return check_outline(run, outline_path, critique_path, baseline_path, a.min_subsections)
+
+
 def scan_draft(text: str):
     """Yield (line_no, line, cites, in_no_cite_section, in_code) for every line of the draft."""
     no_cite = code = False
@@ -435,13 +694,23 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("dir")
     c.add_argument("--draft", help="file to check (default: <dir>/draft.md)")
 
+    co = sub.add_parser("check-outline", help="deterministic validation of dynamic outline.md (4-block spec, Q coverage, Critic HP#, baseline non-regression)")
+    co.add_argument("dir")
+    co.add_argument("--outline", help="outline file to check (default: <dir>/outline.md)")
+    co.add_argument("--critique", help="optional Critic report with HP1/HP2 leads; verifies each HP# is absorbed or explicitly rejected")
+    co.add_argument("--baseline", help="optional Judge baseline outline; rejects revisions that silently drop baseline URLs or entities")
+    co.add_argument("--min-subsections", type=int, help="override minimum subsection count (default: 3 for quick, 6 for deep)")
+
     r = sub.add_parser("render", help="draft.md -> report.md: [E12] becomes numbered source references plus a reference list")
     r.add_argument("dir")
     r.add_argument("--draft", help="file to render (default: <dir>/draft.md)")
     return p
 
 
-COMMANDS = {"init": cmd_init, "source": cmd_source, "evidence": cmd_evidence, "check": cmd_check, "render": cmd_render}
+COMMANDS = {
+    "init": cmd_init, "source": cmd_source, "evidence": cmd_evidence,
+    "check": cmd_check, "check-outline": cmd_check_outline, "render": cmd_render,
+}
 
 
 def main(argv=None) -> int:
