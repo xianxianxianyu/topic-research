@@ -1,0 +1,5 @@
+# Keys live in ~/.config/secrets/keys.env, never here; this only stops an accidental copy from being committed.
+.env
+.env.*
+!.env.example
+__pycache__/

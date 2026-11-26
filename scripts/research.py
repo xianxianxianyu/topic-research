@@ -33,7 +33,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
-UA = "topic-research/1.0 (+https://github.com/xianxianxianyu)"
+UA = "topic-research/1.0 (+https://github.com/xianxianxianyu/topic-research)"
 SNIPPET_CAP = 4000          # chars per search item; fetch uses --max-chars
 README_CAP = 12000          # default for `repo --max-chars`
 BRIEF_CAP = 300             # snippet chars per item on stdout with --brief
