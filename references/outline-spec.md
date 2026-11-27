@@ -4,10 +4,12 @@
 
 ## Two lifecycle stages
 
-1. **Stage 1 — Exploration Blueprint (before deep reading)**
-   - Built by merging 2 (`quick`) or 3 (`deep`) isolated perspective explorations through a search-enabled **Judge** (plus 1 optional **Critic** gap pass on `deep`).
+1. **Diamond 1 — Exploration Blueprint (`topic-research-plan`, before deep reading)**
+   - Built by adaptive entry (`anchored` 1-step target disambiguation for specific named algorithms/lineages, or direct `landscape` fan-out for broad surveys) → 2 (`quick`) or 3 (`deep`) isolated orthogonal explorers → a search/read-enabled **3-bucket Judge** (with optional Critic gap pass, default OFF).
+   - For the core mechanism/taxonomy perspective, anchor mainstream routes via a 3-step ladder: **recent surveys/taxonomies first → time-windowed high-citation papers (`citations_this_year`) if `< 2` strong surveys → 1 recent-6-month patch (`alphaxiv`/`hf`)** to counter lag. Treat surveys strictly as maps to locate **primary paper/tech-report leads**, never second-hand evidence.
+   - Judge explicitly triages candidates into 3 buckets: **core main-line** (primary subsections + clear ownership), **vertical/horizontal comparison** (verified predecessors & same-constraint alternatives), and **homonym / out-of-scope exclusions** (recorded under `## 全局研究边界` so Diamond 2 does not step into the same noise). Ambiguous lineage MUST be verified by reading primary abstract/intro/README (`pdf`/`fetch`/`repo`), or else explicitly tagged `待验证假设`.
    - Drives deep retrieval: every subsection states exact scope, mapped `Q#` questions, must-check entities/cases, and **source leads**.
-   - **Leads are NOT evidence.** URLs under `来源线索 / Source Leads` are fetch targets for Step 5, never final citations. Do not place `[E#]` citations in `outline.md` until those quotes are recorded in `evidence.jsonl`.
+   - **Leads are NOT evidence.** URLs under `来源线索 / Source Leads` are fetch targets for Diamond 2, never final citations. Do not place `[E#]` citations in `outline.md` until those quotes are recorded in `evidence.jsonl`.
 2. **Stage 2 — Evidence Map (Step 8, before writing `draft.md`)**
    - After deep reading and `analysis.md`, update `outline.md` (at most 2 structural revisions) to attach each subsection's one-sentence argument, verified `[E#]` evidence IDs, remaining gaps, and target length range.
 

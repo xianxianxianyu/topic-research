@@ -1,17 +1,21 @@
-"""Antigravity `run_workflow` script for Stage 1 of topic-research:
-Multi-perspective light exploration -> Search-enabled Judge merge ->
-Deterministic validation & local repair -> Optional Critic HP# gap pass with lossless rollback.
+"""Antigravity `run_workflow` script for Diamond 1 (`topic-research-plan`):
+Adaptive entry (anchored object disambiguation vs landscape survey) ->
+Orthogonal isolated light exploration ->
+Search/read-enabled 3-bucket Judge merge ->
+Deterministic `check-outline` gate & local repair/fallback ->
+Optional Critic HP# pass (default OFF per LongCat Table 3 evidence).
 
 Invoke via Antigravity's `run_workflow` tool:
     run_workflow(
         ScriptPath="/path/to/topic-research/scripts/explore_plan_workflow.py",
-        Description="Stage 1: multi-perspective explore and dynamic outline",
+        Description="Diamond 1: adaptive explore and dynamic outline",
         Args={
             "run_dir": "/abs/path/to/run_dir",
             # optional overrides:
             # "tier": "deep",              # auto-read from brief.md if omitted
+            # "mode": "anchored",          # auto-classified: anchored | landscape
             # "skill_dir": "/abs/path/to/topic-research",
-            # "enable_critic": True,       # default True for deep, False for quick
+            # "enable_critic": False,      # default False; set True for ultra-broad surveys
             # "max_repair_rounds": 2,
             # "explorer_model": "inherit", # inherit | pro | flash | flash_lite
             # "judge_model": "inherit",
@@ -83,8 +87,12 @@ DEFAULT_VIEWS = [
     {
         "id": "mechanism",
         "name": "前沿机制与核心路线",
-        "angle": "聚焦核心原理、主流技术路线、关键论文与权威一手定义，完成方法与代表工作普查。",
-        "channels": "papers, web (官方文档/技术报告)",
+        "angle": (
+            "三阶锚定主流路线：① 定向搜近 18–24 个月综述/分类学论文（survey/taxonomy/systematic review）定骨架；"
+            "② 若高质量综述 < 2 篇，回退 OpenAlex 带时间窗高引论文（--sort citations --after，优先近期引速 citations_this_year 并滤除仅顺带提及的老论文）与官方技术报告；"
+            "③ 必补 1 次近 6 个月前沿检索（alphaxiv/hf --sort date）对冲滞后。综述仅作寻路地图，线索须指向一手原论文。"
+        ),
+        "channels": "papers (survey -> openalex citations -> alphaxiv/hf recent), web (官方文档/技术报告)",
         "seed_queries": [],
     },
     {
@@ -106,6 +114,9 @@ DEFAULT_VIEWS = [
 VIEWS_SCHEMA = {
     "type": "object",
     "properties": {
+        "mode": {"type": "string", "enum": ["anchored", "landscape"]},
+        "anchor_reason": {"type": "string"},
+        "anchor_queries": {"type": "array", "items": {"type": "string"}},
         "views": {
             "type": "array",
             "items": {
@@ -119,9 +130,21 @@ VIEWS_SCHEMA = {
                 },
                 "required": ["id", "name", "angle", "channels"],
             },
-        }
+        },
     },
-    "required": ["views"],
+    "required": ["mode", "views"],
+}
+
+ANCHOR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "anchor_path": {"type": "string"},
+        "canonical_terms": {"type": "array", "items": {"type": "string"}},
+        "predecessors": {"type": "array", "items": {"type": "string"}},
+        "exclusions": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
+    },
+    "required": ["anchor_path", "canonical_terms", "exclusions", "summary"],
 }
 
 EXPLORER_SCHEMA = {
@@ -143,7 +166,8 @@ JUDGE_SCHEMA = {
         "sections": {"type": "integer"},
         "subsections": {"type": "integer"},
         "resolved_conflicts": {"type": "array", "items": {"type": "string"}},
-        "verification_searches": {"type": "integer"},
+        "excluded_homonyms": {"type": "array", "items": {"type": "string"}},
+        "verification_reads": {"type": "integer"},
     },
     "required": ["outline_path", "sections", "subsections"],
 }
@@ -198,28 +222,36 @@ if tier not in ("quick", "deep"):
 
 view_count = 2 if tier == "quick" else 3
 min_subsections = 3 if tier == "quick" else 6
-enable_critic = bool(args.get("enable_critic", tier == "deep"))
+# Default OFF per LongCat Table 3 ablation (J0 beats R1/R2 on total score); opt-in for ultra-broad surveys.
+enable_critic = bool(args.get("enable_critic", False))
 max_repair_rounds = max(1, int(args.get("max_repair_rounds", 2)))
 explorer_model = args.get("explorer_model") or "inherit"
 judge_model = args.get("judge_model") or "inherit"
+explicit_mode = (args.get("mode") or "").strip().lower()
+if explicit_mode not in ("", "anchored", "landscape"):
+    raise ValueError("Args `mode` must be 'anchored' or 'landscape' when set.")
 
 plan_dir = os.path.join(run_dir, "notes", "plan")
 raw_dir = os.path.join(run_dir, "raw")
 os.makedirs(plan_dir, exist_ok=True)
 os.makedirs(raw_dir, exist_ok=True)
 
+anchor_path = os.path.join(plan_dir, "anchor.md")
 outline_path = os.path.join(run_dir, "outline.md")
 baseline_path = os.path.join(plan_dir, "judge-baseline.md")
 critic_path = os.path.join(plan_dir, "critic.md")
 
-log(f"Stage 1 start | tier={tier} | views={view_count} | critic={enable_critic} | run_dir={run_dir}")
+log(f"Diamond 1 start | tier={tier} | views={view_count} | critic={enable_critic} | run_dir={run_dir}")
 
 
-# ---------------------------------------------------------------- Phase 1: Orthogonal Perspectives
+# ---------------------------------------------------------------- State S1: Mode Routing & Orthogonal Perspectives
 
-phase("1. 生成正交探索视角")
+phase("S1. 模式判别与正交视角生成")
 
+mode = explicit_mode or "landscape"
+anchor_queries = []
 custom_views = args.get("views")
+
 if isinstance(custom_views, list) and custom_views:
     views = []
     for idx, v in enumerate(custom_views, 1):
@@ -230,9 +262,9 @@ if isinstance(custom_views, list) and custom_views:
             "channels": v.get("channels") or "web, papers, repos",
             "seed_queries": v.get("seed_queries") or [],
         })
-    log(f"Using {len(views)} caller-supplied perspectives: {[v['id'] for v in views]}")
+    log(f"Using {len(views)} caller-supplied perspectives (mode={mode}): {[v['id'] for v in views]}")
 else:
-    designer_prompt = f"""Design {view_count} orthogonal, non-overlapping exploration perspectives for Stage 1 planning of a `{tier}` research run.
+    designer_prompt = f"""Classify the planning entry mode and design {view_count} orthogonal, non-overlapping exploration perspectives for Diamond 1 of a `{tier}` research run.
 
 Read the research brief below:
 ---
@@ -240,20 +272,28 @@ Read the research brief below:
 ---
 
 Rules:
-- Produce exactly {view_count} perspectives so parallel explorers do NOT converge on the same search trajectory.
-- Use complementary lenses adapted to this exact domain (default triad: 1. Core mechanisms/frontier papers, 2. Engineering implementation/benchmarks/cost, 3. Counter-evidence/failure modes/competing paradigms; for `quick` merge into 2 crisp orthogonal lenses).
-- Keep each `id` short ASCII lowercase (e.g. `mechanism`, `engineering`, `counter`).
-- Give 2-3 concrete `seed_queries` per perspective using canonical domain terms (EN + ZH if relevant).
-- Do NOT run searches in this step; just return the structured perspectives via `finish`.
+1. Choose `mode`:
+   - `"anchored"`: the request targets a SPECIFIC named algorithm, paper, optimization variant, or tightly scoped technical lineage where generic keyword search risks homonym drift (e.g., "a subspace optimization variant of RL quantization algorithm X"). Supply 1-2 `anchor_queries` to verify the exact object & predecessor first.
+   - `"landscape"`: the request is a broad domain survey, architecture landscape, or multi-route selection study with no single narrow anchor object.
+2. Produce exactly {view_count} orthogonal perspectives so parallel explorers do NOT converge on the same search trajectory:
+   - Lens 1 (`mechanism`): Core mechanisms & taxonomy — MUST use a 3-step ladder: targeted survey/taxonomy search first -> if <2 strong surveys, fall back to time-windowed high-citation papers (`--source openalex --sort citations --after`) & flagship tech reports -> plus 1 recent-6-month recency check (`--source alphaxiv --sort date`).
+   - Lens 2 (`engineering`): Engineering implementation, code, benchmarks, deployment constraints & cost.
+   - Lens 3 (`counter`, deep tier): Counter-evidence, failure modes, negative reproductions & competing paradigms.
+   - For `quick` tier, keep 2 crisp orthogonal lenses (keeping the survey-first ladder in lens 1).
+3. Keep each `id` short ASCII lowercase (`mechanism`, `engineering`, `counter`, etc.) and provide 2-3 concrete `seed_queries` per perspective.
+4. Do NOT run searches in this step; return structured JSON via `finish`.
 """
     try:
         designed = await agent(
             designer_prompt,
             schema=VIEWS_SCHEMA,
-            role="Perspective Designer",
+            role="Mode & Perspective Designer",
             type_name="self",
             model=judge_model,
         )
+        if not explicit_mode and designed.get("mode") in ("anchored", "landscape"):
+            mode = designed["mode"]
+        anchor_queries = designed.get("anchor_queries") or []
         raw_views = designed.get("views") or []
         if len(raw_views) >= 2:
             views = []
@@ -270,24 +310,90 @@ Rules:
                     "channels": v.get("channels") or "web, papers, repos",
                     "seed_queries": v.get("seed_queries") or [],
                 })
-            log(f"Designed {len(views)} perspectives: {[v['name'] for v in views]}")
+            log(f"Mode={mode} ({designed.get('anchor_reason', '')[:80]}) | views={[v['name'] for v in views]}")
         else:
             views = DEFAULT_VIEWS[:view_count]
-            log("Designer returned <2 views; falling back to default orthogonal triad.")
+            log(f"Designer returned <2 views; falling back to default orthogonal triad (mode={mode}).")
     except Exception as exc:
         views = DEFAULT_VIEWS[:view_count]
-        log(f"Perspective Designer failed ({exc}); falling back to default orthogonal views.")
+        log(f"Perspective Designer failed ({exc}); falling back to defaults (mode={mode}).")
 
 
-# ---------------------------------------------------------------- Phase 2: Parallel Isolated Exploration
+# ---------------------------------------------------------------- State S1b: Optional Anchor Disambiguation
 
-phase("2. 多视角并行轻探索")
+anchor_summary = ""
+anchor_created = False
+if mode == "anchored":
+    phase("S1b. 目标对象锚定与消歧 (Anchor)")
+    aq_lines = "\n".join(f"  - {q}" for q in anchor_queries) or "  - (derive exact target & predecessor from brief.md)"
+    anchor_prompt = f"""You are the **Anchor Reader** for an `anchored` research task.
+Before parallel explorers fan out, verify the EXACT target object, its domain context, its predecessor(s), and homonym exclusions so downstream explorers do not drift into unrelated domains sharing the same term.
+
+## Inputs & Paths
+- Brief: `{brief_path}`
+- Retrieval CLI: `python3 "{research_script}"`
+- Save searches/reads to `{raw_dir}/explore-anchor-<n>.json` (`--brief` for searches)
+- Write a concise Markdown anchor card to: `{anchor_path}`
+- Suggested anchor queries:
+{aq_lines}
+
+## Budget & Rules
+1. Run at most **2** targeted searches (`papers`/`web`/`repos`) and at most **2** quick primary reads (`pdf` abstract/intro pages, `fetch`, or `repo` README) of the target work and/or its direct predecessor.
+2. In `{anchor_path}`, write 4 short sections:
+   - `## 目标对象与精确术语` (canonical names, aliases, primary URL)
+   - `## 所属问题域与硬约束` (exact domain/context from brief.md)
+   - `## 纵向血缘基线` (verified predecessor / pre-optimization method -> this optimization; mark unverified links as `待验证假设`)
+   - `## 同名异域排除词` (unrelated domains/methods sharing keywords that explorers MUST ignore)
+3. Do NOT write `sources.jsonl` or `evidence.jsonl` yet. Return structured summary via `finish`.
+"""
+    try:
+        anc = await agent(
+            anchor_prompt,
+            schema=ANCHOR_SCHEMA,
+            role="Anchor Reader",
+            type_name="self",
+            model=judge_model,
+        )
+        if os.path.isfile(anchor_path) and _read_text(anchor_path).strip():
+            anchor_created = True
+            anchor_summary = anc.get("summary") or ""
+            log(f"Anchor card written: {anchor_path} | exclusions={anc.get('exclusions', [])[:5]}")
+        else:
+            log("Anchor Reader did not write anchor.md; continuing to S2 without anchor card.")
+    except Exception as exc:
+        log(f"Anchor Reader failed ({exc}); gracefully continuing to S2 without anchor card.")
+
+
+# ---------------------------------------------------------------- State S2: Parallel Isolated Exploration
+
+phase("S2. 多视角隔离轻探索 (发散 1)")
 
 
 async def explore_one(view: dict) -> dict:
     vid = view["id"]
     out_file = os.path.join(plan_dir, f"view-{vid}.md")
     seeds = "\n".join(f"  - {q}" for q in (view.get("seed_queries") or [])) or "  - (derive from brief.md)"
+    is_mech = vid == "mechanism" or any(
+        k in f"{vid} {view['name']}".lower()
+        for k in ("mech", "survey", "taxonomy", "theory", "paradigm", "机制", "路线", "原理", "综述")
+    )
+    mech_ladder = (
+        "\n## Survey-First Taxonomy Ladder (for this perspective)\n"
+        "- Step A (Map): Search recent surveys/taxonomies first (`papers \"<topic> survey, <topic> taxonomy, systematic review\" --source all --after <window>`).\n"
+        "- Step B (Consensus fallback): If `< 2` high-quality surveys exist, run `--source openalex --sort citations --after <window>` (prioritize `citations_this_year`; drop off-topic mega-cited classics that only mention the keyword in passing) plus flagship tech reports.\n"
+        "- Step C (Anti-lag patch): Always run 1 recency search (`--source alphaxiv --sort date --after <last 6 months>` or `--source hf`) to capture post-survey paradigms.\n"
+        "- Map != Evidence: Use surveys strictly to anchor taxonomy and census entities; put **primary paper / official tech-report URLs** in `来源线索 / Source Leads` so Diamond 2 reads originals rather than second-hand survey summaries.\n"
+        if is_mech
+        else ""
+    )
+    anchor_block = (
+        f"\n## Anchor Card (READ FIRST — hard scope guard)\n"
+        f"- File: `{anchor_path}`\n"
+        f"- Summary: {anchor_summary}\n"
+        f"- Stay anchored to this target object & domain; drop homonym noise listed under `同名异域排除词`.\n"
+        if anchor_created
+        else ""
+    )
     prompt = f"""You are an **independent Planning Explorer** (`{vid}`: {view['name']}) running in an isolated context.
 Do NOT assume any other explorer will cover your gaps — build a complete candidate dynamic outline grounded in real light retrieval from your assigned perspective.
 
@@ -297,7 +403,7 @@ Do NOT assume any other explorer will cover your gaps — build a complete candi
 - Priority channels: {view['channels']}
 - Suggested seed queries:
 {seeds}
-
+{anchor_block}{mech_ladder}
 ## Inputs & Paths
 - Brief: `{brief_path}` (read it first)
 - Outline contract: `{outline_spec_path}` (follow the exact 4-block Markdown contract)
@@ -306,9 +412,9 @@ Do NOT assume any other explorer will cover your gaps — build a complete candi
 - Write your candidate blueprint Markdown to: `{out_file}`
 
 ## Light Exploration Budget & Rules
-1. Run **2–4** complementary searches via `research.py` (`web`, `papers`, `repos`, `hn` matching your channels). Optional: at most **2** quick `fetch`/`repo` inspections if needed to confirm flagship entities or taxonomy.
-2. Perform an **entity / method / project census** for your angle so Stage 2 deep retrieval does not miss central works.
-3. **Do NOT register `sources.jsonl` or `evidence.jsonl` yet**, and **NEVER place `[E#]` citations** in your outline. Stage 1 URLs under `来源线索 / Source Leads` are fetch targets, not verified evidence.
+1. Run **2–4** complementary searches via `research.py` (`web`, `papers`, `repos`, `hn` matching your channels). Optional: at most **2** quick `pdf`/`fetch`/`repo` inspections if needed to confirm flagship entities or lineage.
+2. Perform an **entity / method / project census** for your angle so Diamond 2 deep retrieval does not miss central works.
+3. **Do NOT register `sources.jsonl` or `evidence.jsonl` yet**, and **NEVER place `[E#]` citations** in your outline. Diamond 1 URLs under `来源线索 / Source Leads` are fetch targets, not verified evidence.
 4. Your Markdown at `{out_file}` MUST:
    - Start with `# <Topic>`
    - Cover every `Q#` listed in `brief.md`
@@ -349,17 +455,25 @@ if not usable_views:
     raise RuntimeError(f"All perspective explorers failed: {[r.get('error') for r in failed_views]}")
 
 
-# ---------------------------------------------------------------- Phase 3: Search-Enabled Judge Merge
+# ---------------------------------------------------------------- State S3: Three-Bucket Search/Read-Enabled Judge Merge
 
-phase("3. 查证式裁判合并 (Judge Merge)")
+phase("S3. 查证式三桶裁判合并 (收束 1)")
 
-JUDGE_SYSTEM = f"""You are the **Planning Judge** for topic-research Stage 1.
-You merge independent multi-perspective candidate outlines into one authoritative, non-duplicative Markdown dynamic blueprint (`{outline_path}`) strictly following `{outline_spec_path}`.
-Rules:
-- Never emit JSON for `outline.md`; write pure Markdown.
-- Never merely concatenate or vote across candidates. Reconcile taxonomy, assign clear section ownership (each concept/system owned by one primary subsection and cross-referenced elsewhere), and merge entity censuses.
-- You have `python3 "{research_script}"` available: run targeted verification searches (up to 3, saved to `{raw_dir}/explore-judge-<n>.json --brief`) whenever candidates disagree, omit a mainstream method/system, or need a canonical URL.
-- Leads are NOT evidence: never write `[E#]` citations in `outline.md`.
+JUDGE_SYSTEM = f"""You are the **Planning Judge** for Diamond 1 (`topic-research-plan`).
+Your job is NOT mechanical concatenation or voting — you are the **semantic & anti-hallucination gate** that converges multi-perspective candidate outlines into one precise, non-duplicative dynamic research contract (`{outline_path}`) strictly following `{outline_spec_path}`.
+
+Core rules:
+1. **Three-bucket triage**:
+   - **Core main-line bucket**: flagship routes/algorithms directly answering `brief.md` -> primary subsections with clear section ownership (each system explained once in its owner subsection, cross-referenced elsewhere).
+   - **Vertical/Horizontal comparison bucket**: verified predecessors/evolution (vertical) and same-constraint alternative routes (horizontal) -> bounded contrast subsections without crowding out the core question.
+   - **Homonym / out-of-scope noise bucket**: unrelated domains sharing keywords -> DROP from subsections AND explicitly list them under `## 全局研究边界` exclusions so Diamond 2 deep retrieval does not step into the same trap.
+2. **Verify lineage by reading originals (anti-hallucination)**:
+   - You have `python3 "{research_script}"` available (budget: up to **3** verification searches + **2** targeted primary reads via `pdf` abstract/intro/related-work pages, `fetch`, or `repo`, saved to `{raw_dir}/explore-judge-<n>.json`).
+   - Whenever candidates disagree OR a claimed vertical lineage ("A is the pre-optimization version of B") or domain boundary is ambiguous, READ the primary abstract/intro/README to verify. NEVER guess lineage from titles, 300-char snippets, or model memory.
+   - Any plausible but unverified link MUST be explicitly labeled `待验证假设` rather than stated as established fact.
+3. **Markdown-first contract**:
+   - Never emit JSON for `outline.md`; write pure Markdown.
+   - Leads are NOT evidence: never place `[E#]` citations in `outline.md`.
 """
 
 judge = agent(JUDGE_SYSTEM, role="Planning Judge", type_name="self", model=judge_model)
@@ -375,22 +489,29 @@ try:
         f"- `{v['view_id']}` ({v['name']}): `{v['path']}` | entities: {', '.join(v['entities'][:10])}"
         for v in usable_views
     )
-    merge_prompt = f"""Read `{brief_path}`, `{outline_spec_path}`, and EVERY candidate outline below:
+    anchor_ref = f"- Anchor card: `{anchor_path}` (preserve its verified scope and exclusions)\n" if anchor_created else ""
+    merge_prompt = f"""Read `{brief_path}`, `{outline_spec_path}`,
+{anchor_ref}and EVERY candidate outline below:
 {candidate_lines}
 
 Task:
-1. Synthesize one clean, unified dynamic blueprint and write it to `{outline_path}`.
-2. Ensure every `Q1..Qn` from `brief.md` is explicitly mapped to at least one subsection's `研究问题` block.
-3. Ensure `>= {min_subsections}` total `### S<k>.<m>` subsections, consecutive `## S1..Sn` and `### S<k>.1..`, and all 4 non-empty `####` blocks (`内容范围`, `研究问题`, `必需实体 / 案例`, `来源线索`) under every subsection.
-4. Adjudicate disagreements or suspicious omissions with up to 3 targeted `research.py` checks (`--save {raw_dir}/explore-judge-<n>.json --brief`).
-5. Return summary JSON via `finish`.
+1. Perform 3-bucket triage (core main-line / vertical-horizontal comparison / homonym exclusions) and verify any ambiguous lineage or disagreement with targeted `research.py` searches/reads (`pdf`/`fetch`/`repo`, saved to `{raw_dir}/explore-judge-<n>.json`).
+2. Write the unified dynamic blueprint to `{outline_path}`:
+   - Include `## 全局研究边界` explicitly recording time window, hard constraints, **excluded homonyms/out-of-scope domains**, and any unverified `待验证假设`.
+   - Map every `Q1..Qn` from `brief.md` to at least one subsection's `研究问题` block.
+   - Include `>= {min_subsections}` total `### S<k>.<m>` subsections, consecutive `## S1..Sn` and `### S<k>.1..`, and all 4 non-empty `####` blocks (`内容范围`, `研究问题`, `必需实体 / 案例`, `来源线索`) under every subsection.
+3. Return summary JSON via `finish`.
 """
     judge_res = await judge(merge_prompt, schema=JUDGE_SCHEMA)
-    log(f"Judge merged outline: {judge_res.get('sections')} sections, {judge_res.get('subsections')} subsections")
+    log(
+        f"Judge merged outline: {judge_res.get('sections')} sections, "
+        f"{judge_res.get('subsections')} subsections, "
+        f"excluded_homonyms={len(judge_res.get('excluded_homonyms') or [])}"
+    )
 
-    # ------------------------------------------------------------ Phase 4: Deterministic Check & Local Repair
+    # ------------------------------------------------------------ State S4: Deterministic Gate & Local Repair/Fallback
 
-    phase("4. 确定性校验与局部修补")
+    phase("S4. 确定性门禁与局部修补 (check-outline)")
 
     check_res = _run_check_outline(report_script, run_dir, outline_path, min_subsections=min_subsections)
     for repair_idx in range(1, max_repair_rounds + 1):
@@ -403,7 +524,7 @@ Task:
 
 Make **minimal, targeted edits** to `{outline_path}` to fix ONLY these errors.
 - Do NOT rewrite passing sections.
-- Do NOT drop any existing required entities or source-lead URLs.
+- Do NOT drop any existing required entities, exclusions, or source-lead URLs.
 - Return the fixed items via `finish`.
 """
         await judge(repair_prompt, schema=REPAIR_SCHEMA)
@@ -430,15 +551,15 @@ Make **minimal, targeted edits** to `{outline_path}` to fix ONLY these errors.
 
     final_check = check_res
 
-    # ------------------------------------------------------------ Phase 5: Optional Critic HP# Gap Pass + Rollback
+    # ------------------------------------------------------------ State S5: Optional Critic HP# Gap Pass (Default OFF)
 
     if enable_critic and os.path.isfile(baseline_path) and not check_res["errors"]:
-        phase("5. Critic 缺口核查与无损修订")
+        phase("S5. 可选 Critic 缺口核查与无损回退")
         critic_ran = True
         critic_prompt = f"""You are an independent **Outline Critic** auditing `{outline_path}` against `{brief_path}`.
 
 Task:
-1. Read `{brief_path}` and `{outline_path}` carefully.
+1. Read `{brief_path}` and `{outline_path}` carefully (respecting all exclusions under `## 全局研究边界` — do NOT re-introduce excluded homonyms!).
 2. Run **1–3** targeted adversarial searches with `python3 "{research_script}"` (`--save {raw_dir}/explore-critic-<n>.json --brief`) to check if the outline missed any mainstream flagship method/system/benchmark, critical failure mode, or counter-evidence angle.
 3. Write a concise Markdown critique to `{critic_path}`.
    - Tag ONLY genuine high-priority gaps as `HP1`, `HP2`, ... (at most 5 `HP#` items).
@@ -513,6 +634,8 @@ finally:
 summary = {
     "status": "ok" if not final_check.get("errors") else "degraded",
     "tier": tier,
+    "mode": mode,
+    "anchor_path": anchor_path if anchor_created else None,
     "outline_path": outline_path,
     "baseline_path": baseline_path if os.path.isfile(baseline_path) else None,
     "views_ok": [v["view_id"] for v in usable_views],

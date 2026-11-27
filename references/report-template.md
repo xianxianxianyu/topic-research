@@ -56,5 +56,7 @@ Rules:
 - Facts, the authors' interpretations, and your inferences stay distinguishable.
 - Mark "not run" for anything you did not execute; do not imply you deployed it.
 - Every work has a date, and the text says whether it is first release or last update; "date unknown" when it is.
+- High readability without losing information entropy: conclusion first per section, short paragraphs (≤ 250 Chinese chars / ~3–4 lines), compact table cells (≤ 90 chars), Mermaid diagrams for complex architectures/flows, and `<details>` collapsible blocks for dense ablation or raw parameter breakdowns (with all `[E#]` citations intact).
+- Section ownership: explain each flagship method/system once in its primary section; cross-reference elsewhere instead of repeating.
 - Counts and spend come from `research.py ledger --since <started>` (the time in brief.md); call the spend estimated (list prices).
 - The run's own counts may appear only in the title block (the scope line) and in sections headed Method, Cost, or Appendix (方法 / 花费 / 附录); those are exempt from the uncited-number check.

@@ -1,128 +1,116 @@
 ---
 name: topic-research
-titleZh: 深度主题调研
-shortDesc: 证据落盘、引用可回查的深度主题调研
+titleZh: 深度调研 · 第二钻：取证与成稿
+shortDesc: 承接动态大纲 outline.md，划范围精读、单文档落盘、双轨校验并交付 report.md
 author: xianxianxianyu
-description: "Research a topic across the web, papers, and code, keep the evidence on disk, and write a cited Markdown report file (quick or deep). Accepted materials must match the topic AND be frontier, practical (deployable, used), or high-performance (benchmarked). Use for 调研 / 深度调研 / 写综述 / 收集资料 / 找论文和实现 / survey a topic / find the best approaches, tools, or papers on X. Ships stdlib-only CLIs: retrieval over Parallel, Exa, DeepSeek, OpenAlex, alphaXiv, Semantic Scholar, arXiv, Hugging Face, GitHub, grep.app, and Hacker News, plus a run directory with an evidence log, citation check, and report rendering."
+description: "Diamond 2 of topic-research (and full end-to-end entry): take a validated dynamic outline (`outline.md` from `topic-research-plan`, or invoke `topic-research-plan` first when absent), execute scoped multi-hop retrieval and full-text reading, log verbatim single-document quotes to disk, write a high-readability cited Markdown report, run mechanical + independent semantic audit, and render `report.md`. Accepted materials must match the topic AND be frontier, practical (deployable, used), or high-performance (benchmarked). Use for 调研 / 深度调研 / 写综述 / 收集资料 / 找论文和实现 / survey a topic / find the best approaches, tools, or papers on X."
 ---
 
-# Topic research
+# Topic Research（第二钻：深挖取证与成稿交付）
 
-Turn a research request into a Markdown report file. The report is the deliverable; the chat reply is only its path, the 3–6 conclusions that matter most, and the main limits and gaps. Never paste the report body into the chat: that is where most of what was collected gets lost.
+**目标**：承接第一钻 [`topic-research-plan`](./skills/topic-research-plan/SKILL.md) 产出的过检动态大纲 `outline.md`，经 **发散 2（划范围持久精读 + 单文档落盘）→ 收束 2（强模型分析、高可读写作与双轨审校）**，交付可溯源的 `report.md`。聊天回复**只交报告路径、3–6 条核心结论与主要空白**，绝不粘贴正文。
 
-Information is lost at three hand-offs, and the workflow is built around them: evidence that no longer fits the context, sub-agents summarizing to the main agent, and one-shot writing from compressed notes. So evidence goes to disk with quotes and locators as soon as it is read, the outline is a map from questions to evidence, writers read files rather than the conversation, and citations are checked against the stored quotes.
+**防失真底层逻辑**：信息在三处最易丢失——上下文溢出、子代理跨文档二手压缩、靠记忆一次性写稿。因此所有证据读完即落盘（单文档原句 + 定位符），写手读文件不读聊天历史，引用经机械 + 独立审校核回原文。
 
-Two scripts in `scripts/` ([`scripts/research.py`](./scripts/research.py) and [`scripts/report.py`](./scripts/report.py)), plain `python3` 3.9+, no installs, one JSON object per call. They run under Antigravity, Claude Code, omp, or a shell.
-
+两个零依赖脚本（Python 3.9+，Antigravity / Claude Code / omp / Shell 通用）：
 ```bash
-R="python3 <this skill's directory>/scripts/research.py"   # retrieval: web, fetch, papers, pdf, repos, repo, usage, hn, ledger
-P="python3 <this skill's directory>/scripts/report.py"     # run directory: init, source, evidence, check-outline, check, render
-$R doctor                                                  # which providers have keys / work right now
+R="python3 <this skill's directory>/scripts/research.py"   # web, fetch, papers, pdf, repos, repo, usage, hn, ledger, doctor
+P="python3 <this skill's directory>/scripts/report.py"     # init, source, evidence, check-outline, check, render
+$R doctor                                                  # 检查当前可用检索渠道（不打印密钥）
+```
+不要拿运行时自带网页摘要当证据（片段过短或经模型改写）；一律用 `$R web` / `fetch` / `pdf` / `repo` 且传 `--save <run>/raw/<step>.json --brief` 把原始 JSON 留在磁盘。
+
+---
+
+## 状态机总览
+
+```mermaid
+stateDiagram-v2
+    [*] --> D0_ENTRY
+    D0_ENTRY --> DIAMOND1: 目录不存在或 outline.md 未过 check-outline
+    DIAMOND1 --> D1_RETRIEVE: 第一钻完成（outline.md 0 错误）
+    D0_ENTRY --> D1_RETRIEVE: 已有过检 outline.md
+    D1_RETRIEVE --> D2_EXTRACT: 本轮候选原文已存 raw/
+    D2_EXTRACT --> D3_GAP_GATE: 单文档原句已落盘 sources/evidence
+    D3_GAP_GATE --> D1_RETRIEVE: 缺 Q 证据或无反证，且有预算且未跑 Gap Round
+    D3_GAP_GATE --> D4_SYNTHESIZE: 证据充分（或预算耗尽，缺口记未知）
+    D4_SYNTHESIZE --> D5_AUDIT_GATE: analysis.md / outline.md / draft.md 就绪
+    D5_AUDIT_GATE --> D4_SYNTHESIZE: check 有错 或 audit.md 有未闭环修订项
+    D5_AUDIT_GATE --> D6_DELIVER: check 0 错 且 audit.md 全部关闭
+    D6_DELIVER --> [*]
 ```
 
-Don't use your runtime's built-in web search as evidence: omp's `web_search` cuts snippets at 240 characters, and others return model summaries. Use `research.py web` excerpts, or `fetch` the page.
+---
 
-## Run directory
+## 各阶段职责、转移条件与结束条件
 
-`$P init "<topic>" --request "<the user's words>" --tier quick|deep` creates `<base>/<YYYY-MM-DD>-<slug>/` (add `--searches N --reads M` when the user set a budget). The base is `--base`, else `$TOPIC_RESEARCH_DIR`, else `~/Documents/research`, else `./research`. Every stage reads and writes files here; nothing a later stage needs may live only in the conversation.
+| 状态 | 做什么（极简动作） | 核心产出 | 转移条件（进入下一状态的硬门禁） |
+|---|---|---|---|
+| **`D0 · ENTRY`**<br>入口契约检查 | 检查运行目录与 `outline.md` 是否已通过 `$P check-outline $D`。 | 入口确认 | • 已通过 → 直进 **`D1`**<br>• 未建目录或无过检 `outline.md` → **先执行第一钻 [`topic-research-plan`](./skills/topic-research-plan/SKILL.md)**，过检后进 **`D1`**。 |
+| **`D1 · RETRIEVE`**<br>划范围多跳检索与精读（发散 2） | 严格按 `outline.md` 的 `必需实体`、`来源线索` 与 `全局研究边界`（排除项），分渠道检索（`web` / `papers` / `repos` / `hn`），按 [`rubric.md`](./references/rubric.md) 淘汰 `R <= 1`，对高价值候选做**整文/按页精读**（`pdf` / `fetch` / `repo`；遇重度 JS 渲染或防爬抓空页时，Antigravity 下可用 `/browser` 实机精读兜底）。 | `raw/*.json` | 高价值候选原文已落盘 `raw/` → 进 **`D2`**。 |
+| **`D2 · EXTRACT`**<br>单文档有用性清洗落盘 | 逐篇读 `raw/`（或派轻量模型按 [`extractor.md`](./references/extractor.md) 执行），筛掉噪声后立即调用 `$P source`（同项目共用 `--family`）与 `$P evidence`（原句、精确 `--locator`、数字 `--conditions`、`--question Q#`、反证 `--stance contradicts`）。**严禁跨文档合并压缩。** | `sources.jsonl`<br>`evidence.jsonl`<br>`notes/<id>.md` | 本轮精读文档全部完成落盘 → 进 **`D3`**。 |
+| **`D3 · GAP_GATE`**<br>覆盖度与反证判断门 | 对照 `brief.md` 的 `Q1..Qn` 与 [`rubric.md`](./references/rubric.md) 评分（`tentative` 归入“待验证”），检查是否仍有必答 `Q#` 缺合格证据或主推荐缺反证/负面复现。 | 缺口清单 | • 有缺口/无反证，且预算有余且未跑过 Gap Round → 回 **`D1`** 跑 **1 轮定向 Gap Round**（可加 `--mode advanced` / `--difficulty`）<br>• 否则 → 进 **`D4`**（补不到的如实写“未知及已尝试路径”，绝不硬凑）。 |
+| **`D4 · SYNTHESIZE`**<br>强模型分析、动态调纲与写作（收束 2） | ① 基于落盘文件写 `analysis.md`（每题答案、`[E#]`、冲突原因、条件、未知，自推断标 `[推断]`）；<br>② 动态微调并将核实 `[E#]` 回填至 `outline.md`（最多调纲 2 次），贴合 [`report-template.md`](./references/report-template.md)；<br>③ 写 `draft.md`：`quick` 单次通写，`deep` 按 [`writer.md`](./references/writer.md) 分节新上下文写（结论先行、短段 ≤250 字、紧凑表格、`<details>` 折叠明细、章节归属防重复，最后写总结论）。 | `analysis.md`<br>`outline.md`（绑定 `[E#]`）<br>`draft.md` | `draft.md` 全部章节就绪（不含自写参考文献节）→ 进 **`D5`**。 |
+| **`D5 · AUDIT_GATE`**<br>双轨审校门禁 | ① 跑 `$P check $D` 查未知 `[E#]`、格式错、无引数字、漏 `Q#`；<br>② 独立子代理按 [`reviewer.md`](./references/reviewer.md) 对照 `raw/` 核查全部关键数字、主推荐与抽样声明（含 `deep` 档反证复核与可读性/归属权审查），写入 `audit.md`。 | `audit.md` | • `$P check` 报错或 `audit.md` 存在必改项 → 回 **`D4`** 修订（补证/收窄/标未知/删改，禁硬挂不相关引用）并重过 **`D5`**<br>• `$P check` **0 错** 且 `audit.md` 修订全闭环 → 进 **`D6`**。 |
+| **`D6 · DELIVER`**<br>渲染与精简交付 | 跑 `$P render $D` 生成 `report.md`（`[E#]` 转编号并生成参考文献表）；方法节填入 `$R ledger --since <started>` 计数与估算花费。 | `report.md` | **`DONE`**：聊天只回报告路径、3–6 条核心结论与主要局限/空白。 |
 
-| File | Written by | Content |
+---
+
+## 结束条件（Done Contract）
+
+同时满足以下 4 条，第二钻完成：
+1. `$P check $D` 返回 **0 errors**（且无未解释的关键告警）；
+2. `audit.md` 已记录逐项核验结果与修订闭环；
+3. `report.md` 已由 `$P render $D` 生成落盘，方法节包含账本计数与估算花费；
+4. 聊天回复仅含文件路径、核心结论与主要空白（不贴报告正文）。
+
+---
+
+## 运行目录与预算档位
+
+| 文件 | 归属阶段 | 内容 |
 |---|---|---|
-| `brief.md` | you, step 1 | request verbatim, tier, scope, budget, the questions Q1…Qn the report must answer |
-| `raw/` | `research.py --save` | full search results and reads; also put `--from` batch files here |
-| `sources.jsonl` | `$P source` | one line per source (deduped by URL identity: id S1…, title, kind, date, family, raw path relative to the run directory). Register a work's main page; other pages of the same work get the same `--family` |
-| `evidence.jsonl` | `$P evidence` | one line per quote: id E1…, source, the source's own words, locator, claim, conditions, question, stance |
-| `notes/` | you or workers | longer per-paper or per-slice notes; `notes/plan/` stores Stage 1 view drafts, Judge baseline, and Critic report |
-| `analysis.md` | you, step 7 | per question: answer, evidence ids, conflicts and why, conditions, unknowns; your inferences marked |
-| `outline.md` | Stage 1 → step 8 | dynamic blueprint: born from multi-perspective exploration (4-block spec + leads), then bound to `[E#]` evidence ids, arguments, gaps, and length range in step 8 |
-| `draft.md` | writers, step 9 | the report text with `[E12]` citations |
-| `audit.md` | reviewer, step 10 | semantic citation review, counter-evidence, gaps, dead ends, spend |
-| `report.md` | `$P render` | the deliverable: numbered references and a generated reference list |
+| `brief.md` / `outline.md` / `notes/plan/` | 第一钻 → `D4` | 立项需求与动态大纲（第一钻产出线索蓝图，`D4` 回填 `[E#]`） |
+| `raw/` | 第一钻 & `D1` | 全部检索与精读原始 JSON（含 `--from` 批量文件） |
+| `sources.jsonl` / `evidence.jsonl` | `D2` | 加锁追加的来源与单文档原句库（支持并发 worker 安全共享） |
+| `analysis.md` / `draft.md` / `audit.md` / `report.md` | `D4`–`D6` | 综合分析、带 `[E#]` 草稿、独立审校记录、最终交付报告 |
 
-`$P source` and `$P evidence` append under a lock, so parallel workers share one log and ids stay unique. Both take `--from FILE` (JSON Lines) to add many records in one call, and `--quote -` reads a long quote from stdin. `render` numbers sources in order of first citation: all evidence ids from one source share its number, and the reference list shows the locators used.
+| 档位 | 适用场景 | 检索 / 精读预算 | 写作与审校 |
+|---|---|---|---|
+| `quick` | 单一明确问题、资料清单或快速决策 | ≤ 20 / ≤ 10 | 单次通写 + `check` + 关键数字/推荐复核 |
+| `deep`（默认） | 深度综述、架构选型或多子问题调研 | ≤ 40 / ≤ 25 | 按 [`writer.md`](./references/writer.md) 分节写 + `check` + 完整 [`reviewer.md`](./references/reviewer.md) + 反证复核 |
 
-## Tiers and budgets
+> 计数口径：每次 `web` 查询词 / `papers` / `repos` / `hn` 计 1 次检索；每次 `fetch` URL / `repo` / `pdf` 计 1 次精读；`paper`/`usage` 富化各 ≤ 10。务必为 `D3` 预留 1 轮 Gap Round 预算。
 
-| | quick | deep (default) |
-|---|---|---|
-| Use when | one clear question, a materials list, or the user wants it fast | a survey, a design decision, or several sub-questions |
-| Searches / reads | ≤ 20 / ≤ 10 | ≤ 40 / ≤ 25 |
-| Writing | one writer pass from `analysis.md` | section by section (step 9) |
-| Review | `check` + review of key numbers and recommendations | `check` + full semantic review + counter-evidence pass |
+---
 
-Searches count each `web` query string plus each `papers` / `repos` / `hn` call; reads count each `fetch` URL plus each `repo` and `pdf` call; `paper` and `usage` enrichment ≤ 10 each. A "read" means the parts that matter were read from the source itself (a full page, the relevant PDF pages, a README); say in the method section what was read in full and what only in excerpts. Raise a budget only when a must-answer question still has no evidence. `init` prints the run's start time: `$R ledger --since <started>` gives this run's counts and estimated spend (list prices; with keys about $0.05 per topic for search, plus model tokens; other work on the machine after that time is included). Keep room for one gap round.
+## 并发、模型分层与 Antigravity 原生映射（其他环境可忽略）
 
-**Keep JSON out of your context.** Always pass `--save <run>/raw/<step>.json --brief`: the full result goes to disk, and stdout carries 300-char snippets. Open the saved file (or `jq` it) only for items you shortlist.
+- **主干原生联动（4 + 1，确认有用才用）**：
+  - 需求模糊/强上下文立项（`S0`）→ `/grill-me` 先对齐约束与排除项；
+  - 第一钻编排（`S1–S4`）与大批量扇出 → `/run-workflow`（`scripts/explore_plan_workflow.py`）；
+  - 钻间切换（第一钻→第二钻、`D3→D4`）→ `/compact` 清窗（产物均已落盘）；
+  - JS 渲染/防爬抓空兜底（`D1`）→ `/browser` 实机精读；
+  - `deep` 档无人值守全程 → `/goal` 守护至 Done Contract 全部满足。
+  - **避免叠加**：不推荐在主干叠加 `/swarm`（共享板易互相锚定且未训 Swarm 实证掉点）、`/teamwork`、`/boost` 或 `/plan`（与双钻状态机职责重叠）。
+- **单文档筛选与抽取（`D2`）**：用 `invoke_subagent(..., Model="flash")`（或 `run_workflow` 批量扇出）配合 [`references/extractor.md`](./references/extractor.md)，逐篇去噪并调用 `$P source` / `$P evidence --by <worker>`，仅回传 `<= 8` 行摘要。
+- **分析、分节写作与独立审校（`D4`–`D5`）**：保持主模型 `Model="inherit"`（读 [`references/writer.md`](./references/writer.md) 与 [`references/reviewer.md`](./references/reviewer.md)），确保冲突裁决、`[E#]` 绑定与可读性门禁不降级。
+- **并发拆分原则**：按问题或独立切片拆分，不按渠道拆；多个 worker 重复读同一来源仍按同一 `family` 计 1 次独立来源。
 
-## Workflow
+---
 
-1. **Scope.** `$P init`, then fill `brief.md`: the problem or task, the technical object, hard constraints (environment such as Mac or a CPU VPS, date window, license, language, scale or latency target), exclusions, and the questions Q1…Qn the report must answer. Ask the user only if an ambiguity would change what gets accepted; otherwise state your reading in the brief and proceed.
+## 渠道与密钥安全
 
-2. **Explore & dynamic outline (multi-perspective).** Explore before committing to a fixed outline so deep retrieval does not miss mainstream routes or counter-evidence:
-   - **Antigravity runtime (recommended)**: run `run_workflow` with `ScriptPath="<this skill's directory>/scripts/explore_plan_workflow.py"` and `Args={"run_dir": "$D", "tier": "quick|deep"}`. It runs 2 (`quick`) or 3 (`deep`) isolated orthogonal explorers (`前沿机制与论文` / `工程实现与基准成本` / `反证与失效边界`, adapted to the topic) with light `research.py` searches and single-view fault tolerance → a search-enabled **Judge** merges candidates into `outline.md` (following [`references/outline-spec.md`](./references/outline-spec.md)) → deterministic `$P check-outline $D` with local repair/fallback → (`deep` default) 1-round independent **Critic** `HP1/HP2` gap check with automatic rollback to `notes/plan/judge-baseline.md` if revision loses baseline entities/URLs or drops an `HP#`.
-   - **Other runtimes (Claude Code / omp / shell)**: run 2–3 isolated sub-agents (or sequential perspective passes) with 2–4 light `research.py` queries each into `notes/plan/view-*.md`, merge via a search-enabled Judge pass into `outline.md`, and verify with `$P check-outline $D` (plus optional `--critique notes/plan/critic.md --baseline notes/plan/judge-baseline.md`).
-   - **Leads are not evidence**: URLs in Stage 1 `来源线索 / Source Leads` are fetch targets for Step 3–5, never final citations; keep `[E#]` out of `outline.md` until evidence is recorded.
+默认网页检索走 `parallel`（无密钥自动降级 MCP）；论文/代码/文档分类用 `exa`，中文源用 `deepseek`，网页抓取兜底用 `jina`。完整渠道策略与可选密钥配置（`~/.config/secrets/keys.env` + [`.env.example`](./.env.example)）见 [`references/providers-and-keys.md`](./references/providers-and-keys.md) 或运行 `$R doctor`。
 
-3. **Round 1: retrieve.** Derive 3–6 complementary sub-queries per question from `outline.md`'s `研究问题`, `必需实体 / 案例`, and `来源线索` (canonical terms + synonyms, EN/ZH, flagship method/model names, benchmarks, and deployment/counter-evidence angles), plus one `--objective` sentence for Parallel ranking and excerpts. `-n` counts per query string, so one `web` call carries all sub-queries (keyed Parallel serves them in one ranked request with a capped total; when a warning says so, split the strings over several calls):
-   ```bash
-   $R web "<q1>" "<q2>" "<q3>" --objective "<objective>" --after <window start> -n 8 --save $D/raw/web1.json --brief
-   $R papers "<term>, <term>, <term>" --objective "<what a qualifying paper shows>" --source all --after <window start> -n 20 --save $D/raw/papers.json --brief
-   $R repos "<core query>" --pushed-after <recent date> -n 10 --save $D/raw/repos.json --brief
-   $R hn "<core query>" --after <window start> --save $D/raw/hn.json --brief   # optional: practitioner signal, counter-examples
-   ```
-   These can run concurrently (arXiv and Semantic Scholar rate limits are shared through a lock file). For hard or rare questions add `--mode advanced` (needs a Parallel key). Use `--category paper|github` for paper- or code-heavy topics, `--provider deepseek` for Chinese-language sources. `papers` takes comma-separated terms: alphaXiv uses up to 4 as exact keywords plus `--objective` as the semantic question; `--difficulty 1-10` (default 3) buys alphaXiv more follow-up rounds, so raise it only in the gap round.
+**密钥安全红线**：绝不打印密钥值、`cat` 密钥文件、索要用户粘贴密钥或将密钥写入报告；若对话中意外出现密钥，立刻提醒用户去服务商轮换。
 
-4. **Candidate pool.** Merge into works: dedupe by canonical id (DOI > arXiv > repo > canonical URL); a paper, its repo, model, blog post, and benchmark entry are one work. Drop R ≤ 1 using titles and abstracts ([`references/rubric.md`](./references/rubric.md)). Keep 10–20 candidates (quick) or 20–40 (deep); fewer is fine when the field is small.
+## 核心反模式（严禁触发）
 
-5. **Read, and record evidence as you read.** Read the top candidates in full:
-   - papers: `$R pdf <arXiv id> "<question>" "<question>" … --save $D/raw/pdf-<id>.json` (alphaXiv) returns only the relevant pages, page-numbered; put every question about one paper into one call. Without `ALPHAXIV_API_KEY`, `fetch` the arXiv abs/HTML or PDF URL with `--objective` and raise `--max-chars` when tables sit late in the paper.
-   - repos: `$R repo OWNER/NAME --save …` includes the README (raise `--max-chars` for long result tables).
-   - blogs and docs: `fetch` with `--objective`. The "mostly navigation" warning is a heuristic: if the text you need is in the result, ignore it; if not, try the page's raw or source form (raw.githubusercontent.com, the arXiv HTML) instead of re-fetching the same URL.
-
-   In saved files the text sits in `items[].snippet` for `fetch` (up to `--max-chars`) and `pdf` (one item per page), and in `items[0].extra.readme` for `repo`. A repo with `license` missing in its metadata may still state one in its LICENSE file or README; check those before failing a license constraint, and write "not stated" only when none does.
-
-   Right after each read: `$P source $D --url … --title … --kind … --date … --raw $D/raw/<file>.json`, then one `$P evidence` per quote that decides relevance, an axis, or an answer: the source's own words, a locator (page, section, table, README heading), the conditions numbers depend on (dataset, version, hardware, judge, baseline), the question id, and `--stance contradicts` for counter-evidence. `--date` is first publication (arXiv v1) or first release; omit it when unknown and write "date unknown" in the report. A search excerpt counts only when the quote itself carries the claim; benchmark conditions, licenses, and deployment requirements need the full source. Longer reading notes go to `notes/<source id>.md`.
-
-6. **Score and fill gaps.** Enrich only the axis a candidate is trying to pass (frontier: `paper ID`; practical: `repo`, `usage "<import pattern>"`, production write-ups; performance: the official benchmark or the paper's table via `pdf`). Score with [`references/rubric.md`](./references/rubric.md): R, passing axes, a confidence for each; `tentative` goes to "to verify". Then one **gap round**, inside the budget, for every must-answer question or axis with no accepted evidence, and for counter-evidence on the main recommendation (failures, negative reproductions, outdated behavior). Use targeted queries (`--mode advanced`, `--include-domain`, `--category`, exact method names from related work). Then stop and report the gap rather than padding.
-
-7. **Analysis.** Write `analysis.md` from `evidence.jsonl` and `notes/`, not from memory: for each question, the answer, the evidence ids it rests on, conflicts and what explains them (different conditions vs a real contradiction; sources in one `family` count once), the conditions under which it holds, and what remains unknown. Mark your own inferences `[推断]` / `[inference]`.
-
-8. **Finalize outline (evidence map).** Evolve `outline.md` from its Stage 1 blueprint into an evidence-bound writing map: keep section ownership clean, attach each section's one-sentence argument, verified `[E#]` evidence ids, open gaps, and target length range, and shape it with [`references/report-template.md`](./references/report-template.md). If a gap would change a conclusion and budget remains, go back to step 6 once; new evidence may reorder the outline. Don't revise the outline more than twice.
-
-9. **Write `draft.md`.** Put `[E12]` (or `[E3, E7]`) right after each claim it supports; numbers keep their conditions and dates; unknowns stay visible as unknowns. Do not write a reference list: `render` builds it.
-   - quick: one pass from `brief.md`, `analysis.md`, `outline.md`, and the evidence the outline cites.
-   - deep: one section at a time, each in a fresh context (a sub-agent when your runtime has them, otherwise re-read the files before each section), following [`references/writer.md`](./references/writer.md): the writer reads the brief, the outline, the section's evidence and its raw source passages, and the summary of the previous section, and appends its section. Independent sections can be written in parallel into `notes/section-NN.md` and joined in outline order. Write the summary and conclusions last.
-
-10. **Check and review.** `$P check $D` must report no errors: unknown evidence ids, malformed citations, numbers with no citation, questions missing from the outline. Then the semantic review in [`references/reviewer.md`](./references/reviewer.md), by a separate sub-agent when available: every key number and every recommendation goes back to its quote or raw passage and is judged supports / partial / contradicts / unsupported / source unavailable; the rest is sampled with the denominator stated; deep tier adds the counter-evidence pass. Record it in `audit.md`. Fix by adding evidence, narrowing the claim, or marking it unknown — never by attaching a loosely related citation.
-
-11. **Render and deliver.** `$P render $D` writes `report.md` (citations become `[1]`, `[2]` with a reference list: title, URL, kind, date, and the locators used). Put the counts and estimated spend from `$R ledger --since <started>` (the time in `brief.md`) in the report's method section. If the environment's instructions (AGENTS.md, a project rule) say where reports are published, do that. Reply in the chat with the report path, the conclusions that matter most, and the main limits and gaps.
-
-## Parallel workers & model tiering (deep tier, when sub-agents exist)
-
-Split by question or by independent slice, not by source type. Give each worker the run directory, its question ids, its share of the budget, and these rules: save reads under `raw/`, register sources and evidence with `$P … --by <worker>`, write longer notes to `notes/<worker>.md`, and return only the note path plus a five-line summary of what it found and what is still missing. Workers never write `analysis.md`, `outline.md`, `draft.md`, or `report.md`; the main agent owns those. Parallelism buys independent reading, not voting: several workers repeating one source are still one source.
-
-**Antigravity runtime mapping** (optional; ignore on other runtimes):
-- **Stage 1 multi-perspective exploration & planning**: invoke `run_workflow(ScriptPath="<skill_dir>/scripts/explore_plan_workflow.py", Args={"run_dir": "$D", "tier": "quick|deep"})` — uses isolated `parallel()` `self` agents (not `research`, which has no network access) plus pure-Python `$P check-outline` validation and fail-closed rollback.
-- **Single-document screening & evidence extraction**: use `invoke_subagent(..., Model="flash")` (or `run_workflow` for wide fan-out) to filter noise and append quotes via `$P source` / `$P evidence` without polluting the main context.
-- **Cross-source synthesis, section writing & independent review**: keep on the primary model (`Model="inherit"` for `references/writer.md` and `references/reviewer.md` subagents) so conflict resolution and `[E#]` citation binding stay rigorous.
-
-## Providers & API keys
-
-Default web provider is `parallel` (keyless MCP fallback); use `exa` for paper/GitHub/docs categories, `deepseek` for Chinese sources, and `jina` for fetch fallback. For full provider routing, paper/code source quirks, and optional key setup (`~/.config/secrets/keys.env` + [`.env.example`](./.env.example)), read [`references/providers-and-keys.md`](./references/providers-and-keys.md) or run `$R doctor`.
-
-**Key safety rule:** Never print key values, `cat` the keys file, ask the user to paste a key into the chat, or paste keys into reports. If a key appears in the conversation, tell the user to rotate it at the provider.
-
-## Anti-patterns
-
-- Writing the report from memory of the conversation instead of from `evidence.jsonl`, `analysis.md`, and the raw passages.
-- Pasting the report, or a long summary of it, into the chat instead of the file path.
-- One citation covering a whole paragraph, list, or table; a related URL attached to a claim it does not state.
-- Dropping uncertain items from the report. Unknowns are written as unknown, with what was tried.
-- Ranking by popularity. Stars, citations, upvotes, and HN points order candidates; they never qualify one.
-- Treating vendor comparison pages, listicles, or "awesome" lists as evidence. Follow them to originals.
-- Counting the paper, the blog, and the repo of one work as several sources or items.
-- Claiming deployment or performance you did not see measured. Write "not run".
-- Word count, source count, or number of agents as a quality target. Length follows the questions.
-- A generic "reflect and improve the whole report" pass. Revisions need new evidence or a named failure.
-- Using retired sources (Open LLM Leaderboard, paperswithcode.com, Bing Search API).
-- Spending the whole budget on round 1. Keep room for one gap round.
+- 靠聊天记忆写稿，而非读 `evidence.jsonl`、`analysis.md` 与 `raw/` 原文；
+- 在聊天窗口粘贴报告全文或冗长复述；
+- 一条引用糊弄整段/整表，或给不支持该断言的句子强挂相近链接；
+- 在弱子代理中做多文档联合压缩（单文档抽取极稳，多文档压缩错误率飙升至 62%–70%）；
+- 把综述、榜单、厂商对比页当最终证据而不追查一手原文；把同一项目的论文+博客+仓库算成多个独立来源；
+- 隐瞒未知项、未实测运行却暗示已部署、或用退场来源（Open LLM Leaderboard / paperswithcode.com / Bing Search API）；
+- 首轮烧光检索预算，不给 `D3` 留 Gap Round。

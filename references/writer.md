@@ -13,7 +13,7 @@ You are writing one section of a research report. The run directory is <DIR>. Do
 
 Write the section in <LANGUAGE> to <OUTPUT FILE>, as Markdown starting with its "## " heading.
 
-Rules:
+Evidence & accuracy rules:
 1. Answer the section's question(s) from outline.md and make its argument. Explain mechanisms and trade-offs, compare routes,
    and say when each applies; do not summarize sources one after another.
 2. Put [E12] (or [E3, E7]) right after each claim it supports. One citation per claim; a list item or table row cites its own
@@ -25,6 +25,16 @@ Rules:
 6. No references list, no summary of the whole report, no closing pleasantries.
 7. If the evidence cannot support the section's argument, write what it does support, and list the missing evidence under
    "<!-- gaps: ... -->" at the end of the section instead of filling the hole from memory.
+
+Readability & ownership rules:
+8. Lead with the conclusion: start each major section or subsection with a 1–2 sentence takeaway before unpacking mechanisms.
+9. No walls of text: keep prose paragraphs concise (≤ 250 Chinese characters or ~3–4 lines). Keep table cells compact
+   (≤ 90 chars; keywords + numbers + [E#], never multi-sentence prose inside a cell).
+10. Progressive disclosure: keep decision-grade synthesis and Mermaid diagrams (when comparing architectures or flows) in the
+    main flow; move dense ablation tables, per-paper parameter breakdowns, or raw micro-details into collapsible
+    `<details><summary>...</summary>...</details>` blocks without dropping any [E#] citations or conditions.
+11. Section ownership (anti-duplication): explain each system, paper, or mechanism in full ONLY in its designated owner section
+    per outline.md; other sections cite it in one short cross-reference phrase rather than re-explaining it.
 
 Reply with the output path and one line per gap or problem you hit; nothing else.
 ```
