@@ -26,7 +26,7 @@ Validated deterministically by `python3 scripts/report.py check-outline <run_dir
   1. `#### 内容范围` / `#### What to Cover` — what belongs here and what stays out (avoid cross-section duplication).
   2. `#### 研究问题` / `#### Research Questions` — explicit `Q#` IDs from `brief.md` plus concrete sub-questions.
   3. `#### 必需实体 / 案例` / `#### Required Entities / Cases` — flagship papers, systems, repos, benchmarks, or counter-examples that deep retrieval must check.
-  4. `#### 来源线索` / `#### Source Leads` — `URL — what it may establish` (fetched and verified later; write `待检索` only if no URL was found in light exploration).
+  4. `#### 来源线索` / `#### Source Leads` — `URL — what it may establish` (fetched and verified later; place the top 2–3 highest-signal primary sources first tagged `[核心必读]` while preserving remaining valid leads below as an extended index; write `待检索` only if no URL was found in light exploration).
 - Optional trailing section after Critic review: `## 已拒绝的高优线索` / `## Rejected High-Priority Leads`.
 
 ## Critic `HP#` binding contract (`deep` tier)

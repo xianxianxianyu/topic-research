@@ -16,6 +16,7 @@ import datetime as dt
 import email.utils
 import fcntl
 import functools
+import hashlib
 import html
 import itertools
 import json
@@ -170,6 +171,50 @@ def warn(message: str) -> None:
 
 def cache_dir() -> str:
     return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "topic-research")
+
+
+def _cache_ttl() -> int:
+    try:
+        return max(0, int(os.environ.get("TOPIC_RESEARCH_CACHE_TTL", "86400")))
+    except ValueError:
+        return 86400
+
+
+def _cache_path(namespace: str, key_obj) -> str:
+    raw = json.dumps(key_obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return os.path.join(cache_dir(), "read_cache", namespace, f"{digest}.json")
+
+
+def cache_get(namespace: str, key_obj, *, enabled: bool = True) -> dict | None:
+    ttl = _cache_ttl()
+    if not enabled or ttl <= 0:
+        return None
+    path = _cache_path(namespace, key_obj)
+    try:
+        if not os.path.isfile(path) or (time.time() - os.path.getmtime(path)) > ttl:
+            return None
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("items"):
+            return data
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
+
+
+def cache_put(namespace: str, key_obj, payload: dict, *, enabled: bool = True) -> None:
+    if not enabled or _cache_ttl() <= 0 or not payload.get("items"):
+        return
+    path = _cache_path(namespace, key_obj)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def ledger_path() -> str:
@@ -858,6 +903,10 @@ def looks_like_navigation(text: str) -> bool:
 
 def cmd_fetch(a):
     urls = [u if re.match(r"https?://", u) else f"https://{u}" for u in a.url]
+    cache_key = {"urls": [canon_url(u) for u in urls], "objective": a.objective or "", "max_chars": a.max_chars, "provider": a.provider}
+    cached = cache_get("fetch", cache_key, enabled=not getattr(a, "no_cache", False))
+    if cached is not None:
+        return {**cached, "cached": True}
     spec = SimpleNamespace(urls=urls, objective=a.objective, max_chars=a.max_chars)
 
     def nonempty(fn):
@@ -881,7 +930,9 @@ def cmd_fetch(a):
         if looks_like_navigation(it["snippet"]):
             warn(f"{it['url']}: mostly navigation (low text density, no paragraph over ~200 chars); "
                  "the content may be missing or behind a script")
-    return {"query": urls, "provider": provider, "keyless": keyless, "items": dedupe(items)}
+    result = {"query": urls, "provider": provider, "keyless": keyless, "items": dedupe(items)}
+    cache_put("fetch", cache_key, result, enabled=not getattr(a, "no_cache", False))
+    return result
 
 
 # ---------------------------------------------------------------- papers
@@ -1407,6 +1458,10 @@ PDF_PAGE = re.compile(r'<page num="(\d+)">(.*?)</page>', re.S)
 def cmd_pdf(a):
     """alphaXiv answer_pdf_queries: only the pages of one paper relevant to the questions, with page numbers,
     so numbers and settings can be quoted with a page citation. All questions about a paper go in one call."""
+    cache_key = {"paper": norm_arxiv(a.paper) or a.paper.strip(), "questions": list(a.question), "max_chars": a.max_chars}
+    cached = cache_get("pdf", cache_key, enabled=not getattr(a, "no_cache", False))
+    if cached is not None:
+        return {**cached, "cached": True}
     text = alphaxiv("answer_pdf_queries", {"paper": a.paper, "queries": a.question}, timeout=180)
     m = re.search(r'<paper id="([^"]+)"', text)
     paper_id = m.group(1) if m else a.paper
@@ -1423,7 +1478,9 @@ def cmd_pdf(a):
                       "title": f"{paper_id} p.{num}", "url": f"https://www.alphaxiv.org/abs/{paper_id}",
                       "source": "alphaxiv", "snippet": clip(body, budget), "extra": {"page": int(num)}})
         budget -= len(body)
-    return {"query": a.question, "provider": "alphaxiv", "keyless": False, "paper": paper_id, "items": items}
+    result = {"query": a.question, "provider": "alphaxiv", "keyless": False, "paper": paper_id, "items": items}
+    cache_put("pdf", cache_key, result, enabled=not getattr(a, "no_cache", False))
+    return result
 
 
 def cmd_usage(a):
@@ -1627,11 +1684,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--category", choices=["paper", "github", "news"])
     w.add_argument("-n", type=int, default=10, help="results per query string")
 
-    f = add("fetch", help="read pages")
+    f = add("fetch", help="read pages (24h local cache; --no-cache to bypass)")
     f.add_argument("url", nargs="+")
     f.add_argument("--objective", help="return excerpts focused on this instead of the full page")
     f.add_argument("--provider", choices=["auto", "parallel", "exa", "jina"], default="auto")
     f.add_argument("--max-chars", type=int, default=20000)
+    f.add_argument("--no-cache", action="store_true", help="bypass 24h local read cache")
 
     ps = add("papers", help="search paper indexes")
     ps.add_argument("query")
@@ -1643,10 +1701,11 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--difficulty", type=int, choices=range(1, 11), default=3, metavar="1-10",
                     help="alphaxiv retrieval effort; higher runs more follow-up rounds and uses more quota")
 
-    pq = add("pdf", help="pages of one paper relevant to questions, with page numbers (alphaXiv)")
+    pq = add("pdf", help="pages of one paper relevant to questions, with page numbers (alphaXiv; 24h local cache)")
     pq.add_argument("paper", help="arXiv id, arXiv/alphaXiv/PDF URL, or exact title")
     pq.add_argument("question", nargs="+", help="batch every question about this paper into one call")
     pq.add_argument("--max-chars", type=int, default=60000, help="total page text kept (pages arrive in page order)")
+    pq.add_argument("--no-cache", action="store_true", help="bypass 24h local read cache")
 
     pp = add("paper", help="one paper joined across sources")
     pp.add_argument("id")

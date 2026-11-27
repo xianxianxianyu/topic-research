@@ -80,22 +80,26 @@ stateDiagram-v2
 | `quick` | 单一明确问题、资料清单或快速决策 | ≤ 20 / ≤ 10 | 单次通写 + `check` + 关键数字/推荐复核 |
 | `deep`（默认） | 深度综述、架构选型或多子问题调研 | ≤ 40 / ≤ 25 | 按 [`writer.md`](./references/writer.md) 分节写 + `check` + 完整 [`reviewer.md`](./references/reviewer.md) + 反证复核 |
 
-> 计数口径：每次 `web` 查询词 / `papers` / `repos` / `hn` 计 1 次检索；每次 `fetch` URL / `repo` / `pdf` 计 1 次精读；`paper`/`usage` 富化各 ≤ 10。务必为 `D3` 预留 1 轮 Gap Round 预算。
+> 计数口径：第二钻预算与第一钻独立计算（且可直接复用 `raw/explore-*.json` 中已落盘文件，不重复抓取）。每次 `web` 查询词 / `papers` / `repos` / `hn` 计 1 次检索；每次 `fetch` URL / `repo` / `pdf` 计 1 次精读；`paper`/`usage` 富化各 ≤ 10。务必为 `D3` 预留 1 轮 Gap Round 预算。
 
 ---
 
 ## 并发、模型分层与 Antigravity 原生映射（其他环境可忽略）
 
+- **三段原生 `run_workflow` 编排脚本**（按阶段断点续跑，钻间可 `/compact` 清窗）：
+  1. **第一钻（`S1–S4`）**：[`scripts/explore_plan_workflow.py`](./scripts/explore_plan_workflow.py)（自适应 `anchored`/`landscape` + 3 路正交探索含 Exa 分流 + 三桶 Judge + `check-outline`）
+  2. **第二钻 · 发散 2（`D1–D3`）**：[`scripts/gather_evidence_workflow.py`](./scripts/gather_evidence_workflow.py)（解析 `[核心必读]` 线索队列 → 并行隔离 `flash` 单文档抽取落盘 + 24h 本地 `fetch`/`pdf` 缓存 → 确定性覆盖度审计 → 强模型 Gap & 反证补查）
+  3. **第二钻 · 收束 2（`D4–D6`）**：[`scripts/synthesize_verify_workflow.py`](./scripts/synthesize_verify_workflow.py)（强模型宏观 `analysis.md` + 动态回填 `[E#]` → 并行分节定点写稿 → `check` 门禁 → 独立直读 `raw/` Reviewer 审校 → 防回归局部补丁 + `render`）
 - **主干原生联动（4 + 1，确认有用才用）**：
   - 需求模糊/强上下文立项（`S0`）→ `/grill-me` 先对齐约束与排除项；
-  - 第一钻编排（`S1–S4`）与大批量扇出 → `/run-workflow`（`scripts/explore_plan_workflow.py`）；
-  - 钻间切换（第一钻→第二钻、`D3→D4`）→ `/compact` 清窗（产物均已落盘）；
+  - 批处理编排（`S1–S4`、`D1–D3`、`D4–D6`）→ `/run-workflow`；
+  - 阶段切换点（第一钻→第二钻、`D3→D4`）→ `/compact` 清窗（产物均已落盘）；
   - JS 渲染/防爬抓空兜底（`D1`）→ `/browser` 实机精读；
   - `deep` 档无人值守全程 → `/goal` 守护至 Done Contract 全部满足。
   - **避免叠加**：不推荐在主干叠加 `/swarm`（共享板易互相锚定且未训 Swarm 实证掉点）、`/teamwork`、`/boost` 或 `/plan`（与双钻状态机职责重叠）。
-- **单文档筛选与抽取（`D2`）**：用 `invoke_subagent(..., Model="flash")`（或 `run_workflow` 批量扇出）配合 [`references/extractor.md`](./references/extractor.md)，逐篇去噪并调用 `$P source` / `$P evidence --by <worker>`，仅回传 `<= 8` 行摘要。
-- **分析、分节写作与独立审校（`D4`–`D5`）**：保持主模型 `Model="inherit"`（读 [`references/writer.md`](./references/writer.md) 与 [`references/reviewer.md`](./references/reviewer.md)），确保冲突裁决、`[E#]` 绑定与可读性门禁不降级。
-- **并发拆分原则**：按问题或独立切片拆分，不按渠道拆；多个 worker 重复读同一来源仍按同一 `family` 计 1 次独立来源。
+- **单文档筛选与抽取（`D2`）**：默认由 `gather_evidence_workflow.py` 用 `flash` 批处理扇出（手动跑时用 `invoke_subagent(..., Model="flash")` 配合 [`references/extractor.md`](./references/extractor.md)），逐篇去噪并调用 `$P source` / `$P evidence --by <worker>`，仅回传 `<= 8` 行摘要。
+- **分析、分节写作与独立审校（`D4`–`D5`）**：保持主模型 `Model="inherit"`（读 [`references/writer.md`](./references/writer.md) 与 [`references/reviewer.md`](./references/reviewer.md)），确保冲突裁决、`[E#]` 绑定、可读性门禁与直读 `raw/` 原文审校不降级。
+- **并发拆分原则**：按问题或独立切片拆分，不按渠道拆；多个 worker 重复读同一来源仍按同一 `family` 计 1 次独立来源（`research.py fetch/pdf` 已内置 24h 本地缓存，`--no-cache` 可绕过）。
 
 ---
 

@@ -16,8 +16,8 @@ The workflow guards against three places where research loses information: evide
 3. **`S3 · JUDGE` → `S4 · GATE`**: a search/read-enabled 3-bucket Judge merges candidates (core main-line / vertical-horizontal comparisons / homonym exclusions written into `## 全局研究边界`) and verifies lineage against originals; `report.py check-outline` enforces the 4-block contract (optional Critic `S5` OFF by default).
 
 ### Diamond 2 — `topic-research` ([`SKILL.md`](./SKILL.md))
-4. **`D1 · RETRIEVE` → `D2 · EXTRACT` → `D3 · GAP_GATE`**: scoped multi-hop retrieval and full-text reading into `raw/`, single-document verbatim extraction (`references/extractor.md`) into lock-protected `sources.jsonl` / `evidence.jsonl`, plus 1 Gap Round for missing questions or counter-evidence.
-5. **`D4 · SYNTHESIZE` → `D5 · AUDIT_GATE` → `D6 · DELIVER`**: write `analysis.md`, bind `[E#]` into `outline.md`, compose high-readability sections (`references/writer.md`), pass `report.py check` (0 errors) + independent `references/reviewer.md` audit (`audit.md`), and `render` final `report.md`.
+4. **`D1 · RETRIEVE` → `D2 · EXTRACT` → `D3 · GAP_GATE`** (`scripts/gather_evidence_workflow.py` on Antigravity `run_workflow`): prioritized `[核心必读]` full-text reading into `raw/` (with 24h local `fetch`/`pdf` cache in `research.py`), parallel single-document verbatim extraction (`references/extractor.md`) into lock-protected `sources.jsonl` / `evidence.jsonl`, plus 1 targeted Gap & Counter-Evidence Round.
+5. **`D4 · SYNTHESIZE` → `D5 · AUDIT_GATE` → `D6 · DELIVER`** (`scripts/synthesize_verify_workflow.py` on Antigravity `run_workflow`): macro `analysis.md`, dynamic `[E#]` binding into `outline.md`, parallel ID-grounded high-readability section writing (`references/writer.md`), `report.py check` (0 errors) + independent raw-reading `references/reviewer.md` audit (`audit.md`) with fail-closed local patch rollback, and `render` final `report.md`.
 
 `references/` holds the acceptance rubric, the dynamic outline contract (`outline-spec.md`), provider/key routing, the report template, and the extractor, writer, and reviewer briefs.
 

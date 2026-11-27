@@ -44,7 +44,7 @@ OUTLINE_H4_KEYS = (
     ("entities", re.compile(r"^(?:必需实体\s*/?\s*案例|必需实体与案例|required\s+entities(?:\s*/\s*cases)?)\s*$", re.I)),
     ("leads", re.compile(r"^(?:来源线索|source\s+leads?)\s*$", re.I)),
 )
-URL_RE = re.compile(r"https?://[^\s<>()\[\]{}\"'`“”‘’、，。；]+", re.I)
+URL_RE = re.compile(r"https?://[^\s<>()\[\]{}\"'`“”‘’、，。；（）]+", re.I)
 HP_RE = re.compile(r"\bHP(\d+)\b", re.I)
 MIN_OUTLINE_SUBSECTIONS = {"quick": 3, "deep": 6}
 
@@ -283,7 +283,7 @@ def _norm_token(text: str) -> str:
 def _extract_urls(text: str) -> list:
     seen, out = set(), []
     for raw in URL_RE.findall(text):
-        u = raw.rstrip(".,;:!?，。；：！？\"'`”’」』】》")
+        u = raw.rstrip(".,;:!?，。；：！？\"'`”’」』】》）)")
         if u and u not in seen:
             seen.add(u)
             out.append(u)

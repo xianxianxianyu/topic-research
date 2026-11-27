@@ -92,14 +92,14 @@ DEFAULT_VIEWS = [
             "② 若高质量综述 < 2 篇，回退 OpenAlex 带时间窗高引论文（--sort citations --after，优先近期引速 citations_this_year 并滤除仅顺带提及的老论文）与官方技术报告；"
             "③ 必补 1 次近 6 个月前沿检索（alphaxiv/hf --sort date）对冲滞后。综述仅作寻路地图，线索须指向一手原论文。"
         ),
-        "channels": "papers (survey -> openalex citations -> alphaxiv/hf recent), web (官方文档/技术报告)",
+        "channels": "papers (survey -> openalex citations -> alphaxiv/hf recent), web (--provider exa --category paper / parallel 官方技术报告)",
         "seed_queries": [],
     },
     {
         "id": "engineering",
         "name": "工程实现与基准成本",
         "angle": "聚焦开源代码库、系统架构、可部署约束、延迟/成本与真实评测基准。",
-        "channels": "repos, web (工程博客/基准页), papers",
+        "channels": "repos, web (--provider exa --category github / parallel 工程博客与基准页), papers",
         "seed_queries": [],
     },
     {
@@ -412,7 +412,7 @@ Do NOT assume any other explorer will cover your gaps — build a complete candi
 - Write your candidate blueprint Markdown to: `{out_file}`
 
 ## Light Exploration Budget & Rules
-1. Run **2–4** complementary searches via `research.py` (`web`, `papers`, `repos`, `hn` matching your channels). Optional: at most **2** quick `pdf`/`fetch`/`repo` inspections if needed to confirm flagship entities or lineage.
+1. Run **2–4** complementary searches via `research.py` (`web`, `papers`, `repos`, `hn` matching your channels). For paper-heavy or GitHub/docs-heavy `web` queries, route at least 1 call via `--provider exa --category paper` or `--provider exa --category github` (using Exa's free monthly index alongside default Parallel). Optional: at most **2** quick `pdf`/`fetch`/`repo` inspections if needed to confirm flagship entities or lineage.
 2. Perform an **entity / method / project census** for your angle so Diamond 2 deep retrieval does not miss central works.
 3. **Do NOT register `sources.jsonl` or `evidence.jsonl` yet**, and **NEVER place `[E#]` citations** in your outline. Diamond 1 URLs under `来源线索 / Source Leads` are fetch targets, not verified evidence.
 4. Your Markdown at `{out_file}` MUST:
@@ -500,6 +500,7 @@ Task:
    - Include `## 全局研究边界` explicitly recording time window, hard constraints, **excluded homonyms/out-of-scope domains**, and any unverified `待验证假设`.
    - Map every `Q1..Qn` from `brief.md` to at least one subsection's `研究问题` block.
    - Include `>= {min_subsections}` total `### S<k>.<m>` subsections, consecutive `## S1..Sn` and `### S<k>.1..`, and all 4 non-empty `####` blocks (`内容范围`, `研究问题`, `必需实体 / 案例`, `来源线索`) under every subsection.
+   - Under each subsection's `来源线索`, preserve all high-signal primary leads without artificial hard truncation, and place the top 2–3 highest-priority primary sources first with a `[核心必读]` tag so Diamond 2 knows which originals to read first.
 3. Return summary JSON via `finish`.
 """
     judge_res = await judge(merge_prompt, schema=JUDGE_SCHEMA)
